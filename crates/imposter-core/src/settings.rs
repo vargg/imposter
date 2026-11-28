@@ -72,6 +72,8 @@ pub struct AppSettings {
     /// KiB of response body to capture; `0` captures everything.
     pub download_limit: u64,
     pub autosave: bool,
+    /// Ask before an individual desktop send uses an environment marked Production.
+    pub confirm_production_sends: bool,
     pub history_max_entries: u64,
     pub history_max_bytes: u64,
     /// Whether the command line (`imposter send`, an agent through it) may use environments
@@ -95,6 +97,7 @@ impl Default for AppSettings {
             host_identities: Vec::new(),
             download_limit: 5120,
             autosave: true,
+            confirm_production_sends: true,
             history_max_entries: 1000,
             history_max_bytes: 250 * 1024 * 1024,
             allow_production_from_cli: false,
@@ -361,6 +364,15 @@ mod tests {
             (1000, 250 * 1024 * 1024)
         );
         settings.validate().unwrap();
+    }
+
+    #[test]
+    fn production_confirmations_default_to_on_for_older_profiles() {
+        let old: AppSettings = serde_json::from_str(r#"{"autosave":false}"#).unwrap();
+        assert!(old.confirm_production_sends);
+        let settings: AppSettings =
+            serde_json::from_str(r#"{"confirm_production_sends":false}"#).unwrap();
+        assert!(!settings.confirm_production_sends);
     }
 
     #[test]

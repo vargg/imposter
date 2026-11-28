@@ -481,8 +481,7 @@ fn walk(app: &mut support::App, label: &str, stream: &StreamServer) -> Vec<Strin
     click(&mut app.harness, "Stack request and response");
     check(app, "stacked empty response");
     click(&mut app.harness, "Put request and response side by side");
-    click(&mut app.harness, SEND);
-    settle(&mut app.harness);
+    finish_production_send(app);
     check(app, "response");
     click(&mut app.harness, "More tools");
     check(app, "response tools menu");
@@ -558,13 +557,11 @@ fn walk(app: &mut support::App, label: &str, stream: &StreamServer) -> Vec<Strin
     // A long status beside the runs menu.
     click(&mut app.harness, "GET Broken");
     settle(&mut app.harness);
-    click(&mut app.harness, SEND);
-    settle(&mut app.harness);
+    finish_production_send(app);
     check(app, "error response");
     click(&mut app.harness, "GET Unresolved");
     settle(&mut app.harness);
-    click(&mut app.harness, SEND);
-    settle(&mut app.harness);
+    finish_production_send(app);
     check(app, "blocked send with variable actions");
     click(&mut app.harness, "GET Users");
     settle(&mut app.harness);
@@ -585,8 +582,7 @@ fn walk(app: &mut support::App, label: &str, stream: &StreamServer) -> Vec<Strin
         "first_user",
         imposter_app::core::select::Selector::Json("$.users[0].id".into()),
     )];
-    click(&mut app.harness, SEND);
-    settle(&mut app.harness);
+    finish_production_send(app);
     check(app, "response with a capture warning badge");
     app.harness.get_by_label("1 not set").hover();
     check(app, "capture warning tooltip");
@@ -598,8 +594,7 @@ fn walk(app: &mut support::App, label: &str, stream: &StreamServer) -> Vec<Strin
     // A binary body: described, with Save body… in the tools.
     click(&mut app.harness, "GET Logo");
     settle(&mut app.harness);
-    click(&mut app.harness, SEND);
-    settle(&mut app.harness);
+    finish_production_send(app);
     check(app, "binary response");
     // An event stream on its Events tab, one event chosen.
     {
@@ -731,8 +726,7 @@ fn walk(app: &mut support::App, label: &str, stream: &StreamServer) -> Vec<Strin
         .editor
         .scripts
         .after = "print(\"a long line of console output that has to wrap in a narrow pane\");\ntest(\"the status is 200 OK\", response.status == 200);\nresponse.nope();".into();
-    click(&mut app.harness, SEND);
-    settle(&mut app.harness);
+    finish_production_send(app);
     app.harness.state_mut().state.response.tab = imposter_ui::app::ResponseTab::Tests;
     check(app, "script results");
     app.harness.state_mut().state.response.tab = imposter_ui::app::ResponseTab::Body;
@@ -1168,6 +1162,13 @@ fn walk_body_folding(
     click(&mut app.harness, "Close");
 }
 
+fn finish_production_send(app: &mut support::App) {
+    click(&mut app.harness, SEND);
+    settle(&mut app.harness);
+    click_button(&mut app.harness, "Send request");
+    settle(&mut app.harness);
+}
+
 fn walk_send_controls(
     app: &mut support::App,
     stream: &StreamServer,
@@ -1199,6 +1200,11 @@ fn walk_send_controls(
     let original_response = std::mem::take(&mut state.response);
     app.harness.run_steps(2);
     click(&mut app.harness, SEND);
+    settle(&mut app.harness);
+    app.harness.get_by_label("Send to production?");
+    check(app, "production Send confirmation");
+    click_button(&mut app.harness, "Send request");
+    support::wait_sending(&mut app.harness);
     app.harness.get_by_role_and_label(Role::Button, "Cancel");
     check(app, "Cancel while waiting for a response");
 

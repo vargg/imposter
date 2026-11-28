@@ -254,6 +254,7 @@ pub enum Message {
         generation: u64,
         result: Result<Box<Request>, Failure>,
     },
+    SendPrepared(Result<executor::DesktopSend, StoreError>),
     Executed {
         generation: u64,
         result: Result<Box<Executed>, NotSent>,
@@ -1244,6 +1245,30 @@ struct Execution {
     shown_at: Option<f64>,
 }
 
+struct SendAttempt {
+    request: Request,
+    generation: u64,
+    screen: Screen,
+    environment: Option<EnvironmentId>,
+    folder: PathBuf,
+    confirmation: Option<executor::ProductionTarget>,
+}
+
+impl SendAttempt {
+    fn is_current(&self, state: &State) -> bool {
+        state.close == CloseState::Open
+            && state.generation == self.generation
+            && state.screen == self.screen
+            && state.active_environment == self.environment
+            && state.collections_folder == self.folder
+            && state.editor.as_ref().is_some_and(|pane| {
+                pane.editor
+                    .to_request()
+                    .is_ok_and(|request| request == self.request)
+            })
+    }
+}
+
 /// What the status bar says: the latest action's result, in plain language.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StatusLine {
@@ -1375,6 +1400,7 @@ pub struct State {
     pub generation: u64,
     tree_generation: u64,
     autosave_due: Option<f64>,
+    pending_send: Option<SendAttempt>,
     execution: Option<Execution>,
     guard: Option<Guard>,
     close: CloseState,
@@ -1474,6 +1500,7 @@ impl ImposterApp {
                 generation: 0,
                 tree_generation: 0,
                 autosave_due: None,
+                pending_send: None,
                 execution: None,
                 guard: None,
                 close: CloseState::Open,
@@ -1885,6 +1912,7 @@ impl ImposterApp {
             }
             Message::Saved { id, result } => self.saved(id, result),
             Message::DraftSaved { generation, result } => self.draft_saved(generation, result),
+            Message::SendPrepared(result) => self.send_prepared(result),
             Message::Executed { generation, result } => self.executed(generation, result),
             Message::StreamEvents { generation, events } => {
                 if generation == self.state.generation && self.state.execution.is_some() {
@@ -3326,7 +3354,11 @@ impl ImposterApp {
             self.bridge.cancel(execution.task);
             return;
         }
-        if self.state.close != CloseState::Open {
+        let confirmation_open = self.production_dialog_is_open();
+        self.state
+            .pending_send
+            .take_if(|attempt| attempt.confirmation.is_some() && !confirmation_open);
+        if self.state.close != CloseState::Open || self.state.pending_send.is_some() {
             return;
         }
         let Some(pane) = &self.state.editor else {
@@ -3346,7 +3378,91 @@ impl ImposterApp {
                 return;
             }
         };
-        let generation = self.state.generation;
+        self.prepare_send(SendAttempt {
+            request,
+            generation: self.state.generation,
+            screen: self.state.screen,
+            environment: self.state.active_environment,
+            folder: self.state.collections_folder.clone(),
+            confirmation: None,
+        });
+    }
+
+    fn prepare_send(&mut self, mut attempt: SendAttempt) {
+        let approved = attempt.confirmation.take();
+        let request = attempt.request.clone();
+        let folder = attempt.folder.clone();
+        self.state.pending_send = Some(attempt);
+        let db = self.db.clone();
+        self.bridge.spawn(move |_| async move {
+            Message::SendPrepared(
+                executor::prepare_desktop_send(&db, request, folder, approved).await,
+            )
+        });
+    }
+
+    fn send_prepared(&mut self, result: Result<executor::DesktopSend, StoreError>) {
+        use executor::DesktopSend;
+        let Some(mut attempt) = self.state.pending_send.take() else {
+            return;
+        };
+        if self.state.close != CloseState::Open || self.state.dialog.is_some() {
+            return;
+        }
+        if !attempt.is_current(&self.state) {
+            self.send_target_changed();
+            return;
+        }
+        match result {
+            Ok(DesktopSend::Ready(prepared)) => self.start_send(attempt.generation, prepared),
+            Ok(DesktopSend::Confirm(target)) => {
+                self.state.dialog = Some(Dialog::send_production(
+                    &attempt.request.template.name,
+                    &target.name,
+                ));
+                attempt.confirmation = Some(target);
+                self.state.pending_send = Some(attempt);
+            }
+            Ok(DesktopSend::TargetChanged) => self.send_target_changed(),
+            Err(error) => self.executed(attempt.generation, Err(ExecuteError::from(error).into())),
+        }
+    }
+
+    fn confirm_production_send(&mut self) {
+        if let Some(attempt) = self.state.pending_send.take() {
+            if attempt.confirmation.is_some() && attempt.is_current(&self.state) {
+                self.prepare_send(attempt);
+            } else {
+                self.send_target_changed();
+            }
+        }
+    }
+
+    fn send_target_changed(&mut self) {
+        self.request_status(
+            "Send cancelled. The request or environment changed. Send again when ready.",
+            Tone::Warning,
+        );
+    }
+
+    fn dismiss_production_send(&mut self) {
+        if self.production_dialog_is_open() {
+            self.state.pending_send = None;
+            self.state.dialog = None;
+        }
+    }
+
+    fn production_dialog_is_open(&self) -> bool {
+        matches!(
+            self.state.dialog,
+            Some(Dialog::Confirm {
+                purpose: ConfirmPurpose::SendProduction,
+                ..
+            })
+        )
+    }
+
+    fn start_send(&mut self, generation: u64, prepared: Box<executor::PreparedSend>) {
         let db = self.db.clone();
         let notify = self.bridge.notifier();
         let sink: imposter_app::http::EventSink = Arc::new(move |events| {
@@ -3354,7 +3470,8 @@ impl ImposterApp {
         });
         self.state.response.live_events.clear();
         let task = self.bridge.spawn(move |cancel| async move {
-            let result = executor::execute_streaming(&db, request, cancel, Some(sink)).await;
+            let result =
+                executor::execute_prepared_streaming(&db, prepared, cancel, Some(sink)).await;
             Message::Executed {
                 generation,
                 result: result.map(Box::new).map_err(NotSent::from),
@@ -3679,6 +3796,7 @@ impl ImposterApp {
                 self.state.close = CloseState::Ready;
             }
             ConfirmPurpose::PostmanExport => self.pick_postman_destination(),
+            ConfirmPurpose::SendProduction => self.confirm_production_send(),
             // Through the actions, which carry the time the run starts at.
             ConfirmPurpose::StartLoad => {
                 self.state
@@ -4025,6 +4143,7 @@ impl ImposterApp {
         match outcome {
             Outcome::Open => {}
             Outcome::Closed => {
+                self.dismiss_production_send();
                 self.state.dialog = None;
                 if self
                     .state
@@ -5788,6 +5907,8 @@ impl ImposterApp {
         if self.state.close != CloseState::Open {
             return;
         }
+        self.dismiss_production_send();
+        self.state.pending_send = None;
         if let Some(click) = &self.state.variables.value_click {
             self.resolve_variable_selection(click.deadline);
         }

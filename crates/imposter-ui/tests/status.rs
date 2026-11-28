@@ -117,7 +117,7 @@ fn a_running_send_shows_its_time() {
     click(&mut app.harness, "GET Slow");
     settle(&mut app.harness);
     click(&mut app.harness, "Send");
-    app.harness.run_steps(3);
+    support::wait_sending(&mut app.harness);
     assert_eq!(
         app.harness.query_all_by_label_contains("Sending… ").count(),
         1,
@@ -150,7 +150,7 @@ fn sending_again_counts_in_the_status_line_without_moving_the_body() {
     let body = app.harness.get_by_label("ok").rect();
 
     click(&mut app.harness, "Send");
-    app.harness.run_steps(3);
+    support::wait_sending(&mut app.harness);
     let status = app.harness.get_by_label_contains("Sending… ").rect();
     assert!(status.bottom() <= body.top(), "{status:?} above {body:?}");
     assert_eq!(app.harness.get_by_label("ok").rect(), body, "while sending");

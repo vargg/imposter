@@ -3,7 +3,10 @@
 
 use std::time::Duration;
 
-use imposter_app::executor::{ExecuteError, HISTORY_ERROR, execute, inputs};
+use imposter_app::executor::{
+    DesktopSend, ExecuteError, HISTORY_ERROR, execute, execute_prepared_streaming, inputs,
+    prepare_desktop_send,
+};
 use imposter_core::execution::Outcome;
 use imposter_core::ids::CollectionId;
 use imposter_core::model::{
@@ -111,6 +114,51 @@ async fn variables_resolve_by_precedence_and_history_records_both_forms() {
         "collection"
     );
     assert_eq!(record.response, executed.response);
+}
+
+#[tokio::test]
+async fn a_prepared_desktop_send_uses_the_checked_environment_after_a_switch() {
+    let (_dir, store) = open();
+    let server = Server::start(|_, _| response("200 OK", &[], b"ok")).await;
+    let request = setup(&store, &server.url).await;
+    let folder = store
+        .call(|db| {
+            let active = environments::active_environment(db)?.unwrap();
+            environments::set_environment_production(db, active, true)?;
+            Ok(db.folder())
+        })
+        .await
+        .unwrap();
+    let DesktopSend::Confirm(target) =
+        prepare_desktop_send(&store, request.clone(), folder.clone(), None)
+            .await
+            .unwrap()
+    else {
+        panic!("the active production environment must ask first");
+    };
+    assert_eq!(target.name, "Dev");
+    assert_eq!(server.requests().len(), 0);
+    let DesktopSend::Ready(prepared) = prepare_desktop_send(&store, request, folder, Some(target))
+        .await
+        .unwrap()
+    else {
+        panic!("the approved target should be ready");
+    };
+    store
+        .call(|db| environments::set_active_environment(db, None))
+        .await
+        .unwrap();
+    let sent = execute_prepared_streaming(&store, prepared, CancellationToken::new(), None)
+        .await
+        .unwrap();
+    assert_eq!(server.requests()[0].header("x-scope"), Some("environment"));
+    let id = sent.record.unwrap();
+    let record = store
+        .call(move |db| executions::execution(db, id))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.environment, "Dev");
 }
 
 #[tokio::test]

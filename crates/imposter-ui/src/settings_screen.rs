@@ -21,6 +21,7 @@ pub struct SettingsForm {
     /// Whole seconds, 1–300.
     pub timeout: u32,
     pub autosave: bool,
+    pub confirm_production_sends: bool,
     pub verify_ssl: bool,
     pub follow_redirects: bool,
     pub cookie_jar: bool,
@@ -44,6 +45,7 @@ impl SettingsForm {
         Self {
             timeout,
             autosave: settings.autosave,
+            confirm_production_sends: settings.confirm_production_sends,
             verify_ssl: settings.verify_ssl,
             follow_redirects: settings.follow_redirects,
             cookie_jar: settings.cookie_jar,
@@ -65,6 +67,7 @@ impl SettingsForm {
         AppSettings {
             timeout: f64::from(self.timeout),
             autosave: self.autosave,
+            confirm_production_sends: self.confirm_production_sends,
             verify_ssl: self.verify_ssl,
             follow_redirects: self.follow_redirects,
             cookie_jar: self.cookie_jar,
@@ -158,7 +161,10 @@ impl Category {
     pub(crate) fn changed(self, form: &SettingsForm, baseline: &SettingsForm) -> bool {
         match self {
             Self::Appearance | Self::Collections => false,
-            Self::General => form.autosave != baseline.autosave,
+            Self::General => {
+                form.autosave != baseline.autosave
+                    || form.confirm_production_sends != baseline.confirm_production_sends
+            }
             Self::Network => {
                 (
                     form.timeout,
@@ -387,12 +393,21 @@ fn draw_category(state: &mut State, ui: &mut Ui, category: Category) {
                         collections(state, ui);
                         false
                     }
-                    Category::General => toggle(
-                        ui,
-                        &mut form.autosave,
-                        "Automatically save changes",
-                        "Automatically saves changes to requests, variables and mocks. You can also use Save or Cmd/Ctrl+S.",
-                    ),
+                    Category::General => {
+                        let autosave = toggle(
+                            ui,
+                            &mut form.autosave,
+                            "Automatically save changes",
+                            "Automatically saves changes to requests, variables and mocks. You can also use Save or Cmd/Ctrl+S.",
+                        );
+                        let confirmation = toggle(
+                            ui,
+                            &mut form.confirm_production_sends,
+                            "Confirm before sending to production",
+                            "Ask before each Send or Retry with an environment marked Production.",
+                        );
+                        autosave || confirmation
+                    }
                     Category::Network => network(ui, form),
                     Category::Tls => {
                         tls(ui, form, &state.settings_screen.paths, &mut state.actions)

@@ -75,6 +75,8 @@ figures. See the [machine, method and all samples](docs/validation.md#packaged-0
   to show **PROD** in the picker and protect production runs. New names containing
   "prod", "production", or "live" show a hint. Hover over **Send** for the full name of the
   active environment.
+- The desktop asks before each **Send** or **Retry** with a production environment.
+  **Settings → General → Confirm before sending to production** controls this prompt.
 - Placeholders are highlighted: defined names in orange, unknown ones in red. Typing `{{`
   suggests names. Clicking a placeholder, or pressing Alt+Enter, shows where its value comes
   from. Values from password fields stay masked until revealed.

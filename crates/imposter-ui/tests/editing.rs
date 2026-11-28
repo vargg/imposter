@@ -652,6 +652,7 @@ fn cancelling_a_running_request_records_a_cancelled_run() {
 
     let send = app.harness.get_by_label("Send").rect();
     click(&mut app.harness, "Send");
+    support::wait_sending(&mut app.harness);
     accepted_rx.recv_timeout(Duration::from_secs(5)).unwrap();
     app.harness.hover_at(egui::pos2(700.0, 10.0));
     app.harness.run_steps(2);

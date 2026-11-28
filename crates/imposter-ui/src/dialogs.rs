@@ -40,6 +40,8 @@ pub enum ConfirmPurpose {
     DiscardOnClose,
     /// Write a Postman export despite the listed limitations.
     PostmanExport,
+    /// Send one request to the production environment named in the dialog.
+    SendProduction,
     /// Start a load test against a production environment.
     StartLoad,
     /// Start a run against a production environment.
@@ -49,7 +51,9 @@ pub enum ConfirmPurpose {
 impl ConfirmPurpose {
     const fn variant(self) -> Variant {
         match self {
-            Self::PostmanExport | Self::StartLoad | Self::StartRun => Variant::Primary,
+            Self::PostmanExport | Self::SendProduction | Self::StartLoad | Self::StartRun => {
+                Variant::Primary
+            }
             Self::DeleteCollection(_)
             | Self::Delete(_)
             | Self::DeleteEnvironment(_)
@@ -488,6 +492,8 @@ impl Dialog {
         let enter = !matches!(
             self,
             Self::Scripts { .. } | Self::Curl { .. } | Self::VariableValue { .. }
+                // A repeated Send shortcut must never approve the request it opened.
+                | Self::Confirm { purpose: ConfirmPurpose::SendProduction, .. }
         ) && !egui::Popup::is_any_open(ctx)
             && ctx.input(|i| i.key_pressed(egui::Key::Enter));
 
@@ -885,6 +891,15 @@ impl Dialog {
             confirm: confirm.to_owned(),
             purpose,
         }
+    }
+
+    pub fn send_production(request: &str, environment: &str) -> Self {
+        Self::confirm(
+            "Send to production?",
+            format!("Send \"{request}\" with the \"{environment}\" environment?"),
+            "Send request",
+            ConfirmPurpose::SendProduction,
+        )
     }
 
     /// Many requests against a production environment.

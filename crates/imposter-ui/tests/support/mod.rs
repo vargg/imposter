@@ -101,6 +101,20 @@ pub fn settle(harness: &mut Harness<'_, ImposterApp>) {
     panic!("the app never settled");
 }
 
+/// A Send can finish checking its target while an exchange that keeps the bridge busy starts.
+pub fn wait_sending(harness: &mut Harness<'_, ImposterApp>) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !harness.state().is_executing() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the send did not start"
+        );
+        harness.run_steps(1);
+        std::thread::yield_now();
+    }
+    harness.run_steps(1);
+}
+
 pub fn status_bar(app: &App) -> egui::Rect {
     app.harness
         .get_by_role_and_label(egui::accesskit::Role::Status, "Status bar")

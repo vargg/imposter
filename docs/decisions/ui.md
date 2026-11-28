@@ -529,6 +529,15 @@ Part of the [Imposter agent manual](../../AGENTS.md). Decisions governing egui/e
   - Cancel and Stop use Danger. The neutral fill and red label and edge distinguish them
     from Send. A solid warning fill made cancelling look like the main action.
 
+- **The desktop confirms individual production sends by default.** The saved setting
+  **Confirm before sending to production** in General applies to Send and Retry through
+  every entry point. The dialog names the request and production environment before any
+  scripts or network work. Approval is for one attempt. A changed request or environment
+  requires a fresh Send. The store checks the active environment and prepares execution
+  inputs in the same transaction so the send uses the environment that passed the check.
+  Dismissing the dialog preserves the response and History. Loopback UI tests cover these
+  guarantees.
+
 - **Requests open on Body** because body editing is the primary workflow. The Docs tab
   edits the plain-text description through the normal save guard and includes it in exports.
   Tests edits the request's checks. Captures edits the variables it sets from a response

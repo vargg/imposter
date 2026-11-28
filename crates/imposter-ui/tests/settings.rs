@@ -582,3 +582,26 @@ fn production_from_the_command_line_is_allowed_only_here() {
     settle(&mut app.harness);
     assert!(stored(&app).allow_production_from_cli);
 }
+
+#[test]
+fn production_send_confirmation_is_enabled_until_the_general_setting_is_saved_off() {
+    let mut app = start();
+    let label = "Confirm before sending to production";
+    open_settings(&mut app);
+    open_settings_category(&mut app.harness, "General");
+    assert!(stored(&app).confirm_production_sends);
+    assert_eq!(
+        switch(&app, label).accesskit_node().toggled(),
+        Some(egui::accesskit::Toggled::True)
+    );
+    click_switch(&mut app, label);
+    assert!(save_enabled(&app));
+    assert!(stored(&app).confirm_production_sends);
+    click(&mut app.harness, "Save settings");
+    settle(&mut app.harness);
+    assert!(!stored(&app).confirm_production_sends);
+    assert_eq!(
+        switch(&app, label).accesskit_node().toggled(),
+        Some(egui::accesskit::Toggled::False)
+    );
+}

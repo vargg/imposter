@@ -6,7 +6,7 @@ use std::time::Instant;
 use imposter_core::capture::{Destination, Write};
 use imposter_core::execution::{ExecutionRecord, Outcome, Response, Timestamp};
 use imposter_core::generate::Entropy;
-use imposter_core::ids::ExecutionId;
+use imposter_core::ids::{EnvironmentId, ExecutionId};
 use imposter_core::model::{Options, Request, RequestTemplate, SavedValues, Variables};
 use imposter_core::prepare::prepare;
 use imposter_core::settings::AppSettings;
@@ -68,7 +68,7 @@ pub enum EnvironmentChoice {
     /// The one active in the app, as Send uses.
     Active,
     /// This one, or none (globals and collection only), whatever the app has active.
-    Chosen(Option<imposter_core::ids::EnvironmentId>),
+    Chosen(Option<EnvironmentId>),
 }
 
 /// Read the inputs for `request`. Inspection uses this too, so it explains exactly what an
@@ -520,6 +520,70 @@ pub struct Ran {
     pub token: Option<imposter_store::oauth::StoredToken>,
 }
 
+/// The production environment named in a desktop send confirmation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProductionTarget {
+    pub id: EnvironmentId,
+    pub name: String,
+}
+
+#[derive(Debug)]
+pub enum DesktopSend {
+    Ready(Box<PreparedSend>),
+    Confirm(ProductionTarget),
+    TargetChanged,
+}
+
+/// A request and its inputs from the transaction that checked its production status.
+pub struct PreparedSend {
+    request: Request,
+    inputs: Inputs,
+}
+
+impl std::fmt::Debug for PreparedSend {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PreparedSend").finish_non_exhaustive()
+    }
+}
+
+/// Check the saved desktop policy and resolve the exact inputs the send will use.
+/// A confirmation authorizes only the active production target named in the dialog.
+pub async fn prepare_desktop_send(
+    store: &StoreHandle,
+    request: Request,
+    folder: std::path::PathBuf,
+    approved: Option<ProductionTarget>,
+) -> Result<DesktopSend, StoreError> {
+    store
+        .call(move |db| {
+            if db.folder() != folder {
+                return Ok(DesktopSend::TargetChanged);
+            }
+            let id = environments::active_environment(db)?;
+            let target = match id {
+                Some(id) => environments::environment(db, id)?
+                    .filter(|env| env.production)
+                    .map(|env| ProductionTarget { id, name: env.name }),
+                None => None,
+            };
+            match (approved, target) {
+                (Some(approved), target) if target.as_ref() != Some(&approved) => {
+                    return Ok(DesktopSend::TargetChanged);
+                }
+                (None, Some(target)) if kv::app_settings(db)?.confirm_production_sends => {
+                    return Ok(DesktopSend::Confirm(target));
+                }
+                _ => {}
+            }
+            let inputs = read_inputs(db, &request, EnvironmentChoice::Chosen(id))?;
+            Ok(DesktopSend::Ready(Box::new(PreparedSend {
+                request,
+                inputs,
+            })))
+        })
+        .await
+}
+
 /// Send `request` and record it. `cancel` stops the network exchange; a cancelled execution
 /// is still recorded, like any other outcome.
 pub async fn execute(
@@ -548,6 +612,23 @@ async fn execute_boxed(
     sink: Option<imposter_http::EventSink>,
 ) -> Result<Executed, ExecuteError> {
     let inputs = inputs(store, &request).await?;
+    execute_prepared_streaming(
+        store,
+        Box::new(PreparedSend { request, inputs }),
+        cancel,
+        sink,
+    )
+    .await
+}
+
+/// Send with the already checked inputs, then keep the response's cookies and record it.
+pub async fn execute_prepared_streaming(
+    store: &StoreHandle,
+    prepared: Box<PreparedSend>,
+    cancel: CancellationToken,
+    sink: Option<imposter_http::EventSink>,
+) -> Result<Executed, ExecuteError> {
+    let PreparedSend { request, inputs } = *prepared;
     let ran = match run_streaming(&inputs, request, cancel, sink).await {
         Ok(ran) => ran,
         Err(ExecuteError::SignIn {
