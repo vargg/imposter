@@ -81,6 +81,10 @@ fn settings_switches_the_collections_folder() {
         "id: r-stats\nname: Stats\nurl: http://localhost/stats\n",
     )
     .unwrap();
+    let environments = other.path().join("environments");
+    std::fs::create_dir(&environments).unwrap();
+    let legacy = environments.join("red.yaml");
+    std::fs::write(&legacy, "id: live\nname: Live\ncolor: red\n").unwrap();
 
     support::open_screen(&mut app.harness, "Settings");
     settle(&mut app.harness);
@@ -95,11 +99,98 @@ fn settings_switches_the_collections_folder() {
     settle(&mut app.harness);
     let state = &app.harness.state().state;
     assert_eq!(state.collections_folder, other.path());
+    assert!(state.environments[0].production);
+    assert!(
+        std::fs::read_to_string(&legacy)
+            .unwrap()
+            .contains("production: true")
+    );
     let names: Vec<&str> = state.collections.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(names, ["Admin"]);
     support::open_screen(&mut app.harness, "Requests");
     settle(&mut app.harness);
     app.harness.get_by_label("GET Stats");
+}
+
+#[test]
+fn desktop_startup_migrates_legacy_red_once_and_preserves_explicit_marks() {
+    let app = start_with(|store| {
+        let root = store.call_blocking(|db| Ok(db.folder())).unwrap();
+        let environments = root.join("environments");
+        std::fs::create_dir_all(&environments).unwrap();
+        std::fs::write(
+            environments.join("region.yaml"),
+            "id: live\nname: Live\ncolor: red\n",
+        )
+        .unwrap();
+        std::fs::write(
+            environments.join("dev.yaml"),
+            "id: dev\nname: Dev\ncolor: red\nproduction: false\n",
+        )
+        .unwrap();
+    });
+    let upgraded = file(&app, "environments/region.yaml");
+    assert!(upgraded.contains("production: true"));
+    let dev = file(&app, "environments/dev.yaml");
+    assert!(dev.contains("production: false"));
+    assert!(!app.harness.state().state.environments[0].production);
+    assert!(app.harness.state().state.environments[1].production);
+    let dir = app.dir.path().to_owned();
+    drop(app.harness);
+    let reopened = support::harness_at(&dir, egui::vec2(1400.0, 900.0));
+    let state = &reopened.state().state;
+    assert!(state.environments[1].production);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("collections/environments/region.yaml")).unwrap(),
+        upgraded
+    );
+}
+
+#[test]
+fn an_unwritable_upgrade_warns_and_legacy_red_stays_protected() {
+    let app = start_with(|store| {
+        let root = store.call_blocking(|db| Ok(db.folder())).unwrap();
+        std::fs::create_dir_all(root.join("environments")).unwrap();
+        std::fs::write(
+            root.join("environments/live.yaml"),
+            "id: live\nname: Live\ncolor: red\n",
+        )
+        .unwrap();
+        // A directory at the lock path gives the same write failure on every platform.
+        std::fs::create_dir(root.join(".imposter.lock")).unwrap();
+    });
+    let state = &app.harness.state().state;
+    assert!(state.environments[0].production);
+    assert!(!file(&app, "environments/live.yaml").contains("production:"));
+    app.harness
+        .get_by_label_contains("Could not upgrade production environments");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_read_only_environments_directory_keeps_legacy_production() {
+    use std::fs::{Permissions, set_permissions};
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let app = start_with(|store| {
+        let root = store.call_blocking(|db| Ok(db.folder())).unwrap();
+        let environments = root.join("environments");
+        std::fs::create_dir_all(&environments).unwrap();
+        std::fs::write(
+            environments.join("live.yaml"),
+            "id: live\nname: Live\ncolor: red\n",
+        )
+        .unwrap();
+        set_permissions(environments, Permissions::from_mode(0o555)).unwrap();
+    });
+    set_permissions(
+        app.dir.path().join("collections/environments"),
+        Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    assert!(app.harness.state().state.environments[0].production);
+    assert!(!file(&app, "environments/live.yaml").contains("production:"));
+    app.harness.get_by_label_contains("environments/live.yaml");
 }
 
 #[test]

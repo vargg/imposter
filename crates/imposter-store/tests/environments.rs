@@ -196,7 +196,7 @@ fn an_environment_file_with_an_unknown_color_is_refused() {
     let mut files = std::collections::BTreeMap::new();
     files.insert(
         "environments/dev.yaml".to_owned(),
-        b"id: e1\nname: Dev\ncolor: pink\n".to_vec(),
+        b"id: e1\nname: Dev\ncolor: orange\n".to_vec(),
     );
     let error = imposter_store::files::format::read(&files).unwrap_err();
     assert!(

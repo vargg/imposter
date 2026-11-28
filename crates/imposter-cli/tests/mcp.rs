@@ -455,30 +455,34 @@ async fn production_executes_only_with_a_named_opt_in() {
     let dir = tempfile::tempdir().unwrap();
     project(dir.path());
     std::fs::create_dir(dir.path().join("environments")).unwrap();
-    std::fs::write(
-        dir.path().join("environments/prod.yaml"),
-        "id: prod\nname: Prod\ncolor: red\n",
-    )
-    .unwrap();
+    let file = dir.path().join("environments/prod.yaml");
     request(dir.path(), "check", "Check", &server.url, "");
     let mut grant = args(dir.path(), Some(&server.url));
     grant.environment = Some("Prod".to_owned());
-    with_client(grant.clone(), async |client| {
-        let revision = client.revision().await;
-        for environment in ["Prod", "Other"] {
-            client
-                .denied(
-                    "execute",
-                    json!({"id":"check","revision":revision,"environment":environment}),
-                    "outside",
-                )
-                .await;
-        }
-    })
-    .await;
+    for contents in [
+        "id: prod\nname: Prod\ncolor: red\n",
+        "id: prod\nname: Prod\ncolor: blue\nproduction: true\n",
+    ] {
+        std::fs::write(&file, contents).unwrap();
+        with_client(grant.clone(), async |client| {
+            let revision = client.revision().await;
+            for environment in ["Prod", "Other"] {
+                client
+                    .denied(
+                        "execute",
+                        json!({"id":"check","revision":revision,"environment":environment}),
+                        "outside",
+                    )
+                    .await;
+            }
+        })
+        .await;
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), contents);
+    }
     assert_eq!(server.requests().len(), 0);
-    grant.production = true;
-    with_client(grant, async |client| {
+    let mut allowed = grant.clone();
+    allowed.production = true;
+    with_client(allowed, async |client| {
         let revision = client.revision().await;
         let run = client.start("check", &revision, "Prod").await;
         assert_eq!(
@@ -487,7 +491,18 @@ async fn production_executes_only_with_a_named_opt_in() {
         );
     })
     .await;
-    assert_eq!(server.requests().len(), 1);
+    std::fs::write(
+        &file,
+        "id: prod\nname: Prod\ncolor: red\nproduction: false\n",
+    )
+    .unwrap();
+    with_client(grant, async |client| {
+        let revision = client.revision().await;
+        let run = client.start("check", &revision, "Prod").await;
+        client.finished(&run).await;
+    })
+    .await;
+    assert_eq!(server.requests().len(), 2);
 }
 
 #[test]

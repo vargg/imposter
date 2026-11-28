@@ -73,7 +73,7 @@ pub enum EnvironmentChoice {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunAction {
     Choose(RunTarget),
-    /// Send it: `confirmed` once a red environment's question was answered.
+    /// Send it: `confirmed` once a production environment's question was answered.
     Start {
         confirmed: bool,
     },
@@ -343,13 +343,15 @@ fn unsaved_note(state: &State) -> Option<String> {
     })
 }
 
-fn environment_label(state: &State, choice: EnvironmentChoice) -> String {
+fn run_environment(
+    state: &State,
+    choice: EnvironmentChoice,
+) -> Option<&imposter_app::store::environments::Environment> {
     let id = match choice {
         EnvironmentChoice::Active => state.active_environment,
         EnvironmentChoice::Chosen(id) => id,
     };
     id.and_then(|id| state.environments.iter().find(|e| e.id == id))
-        .map_or_else(|| "No environment".to_owned(), |e| e.name.clone())
 }
 
 fn target_picker(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
@@ -377,31 +379,44 @@ fn target_picker(ui: &mut Ui, state: &State, actions: &mut Vec<Action>) {
 fn environment_picker(ui: &mut Ui, state: &State, selected: &mut EnvironmentChoice) {
     ui.horizontal(|ui| {
         ui.label(theme::body("Environment"));
-        let shown = environment_label(state, state.run.environment);
+        let environment = run_environment(state, *selected);
+        let shown = environment.map_or("No environment", |e| &e.name);
+        let production = environment.is_some_and(|e| e.production);
+        let caption = widgets::environment_name(shown, production);
         let width = ui.available_width().min(160.0);
-        let picker = widgets::toolbar_combo(ui, "run environment", width, &shown, |ui| {
-            let mut choices = vec![(
-                format!(
-                    "{} (active)",
-                    environment_label(state, EnvironmentChoice::Active)
-                ),
-                EnvironmentChoice::Active,
-            )];
-            choices.push(("No environment".to_owned(), EnvironmentChoice::Chosen(None)));
-            for environment in &state.environments {
-                choices.push((
-                    environment.name.clone(),
-                    EnvironmentChoice::Chosen(Some(environment.id)),
-                ));
-            }
-            for (label, choice) in choices {
-                if widgets::option(ui, *selected == choice, label).clicked() {
+        let picker = widgets::toolbar_combo(ui, "run environment", width, caption.as_ref(), |ui| {
+            let choices = [EnvironmentChoice::Active, EnvironmentChoice::Chosen(None)]
+                .into_iter()
+                .chain(
+                    state
+                        .environments
+                        .iter()
+                        .map(|e| EnvironmentChoice::Chosen(Some(e.id))),
+                );
+            for choice in choices {
+                let environment = run_environment(state, choice);
+                let title = environment.map_or("No environment", |e| &e.name);
+                let label = if choice == EnvironmentChoice::Active {
+                    format!("{title} (active)")
+                } else {
+                    title.to_owned()
+                };
+                let production = environment.is_some_and(|e| e.production);
+                let response = widgets::option(
+                    ui,
+                    *selected == choice,
+                    widgets::environment_name(&label, production).as_ref(),
+                );
+                name(&response, &label);
+                widgets::describe_production(&response, production);
+                if response.clicked() {
                     *selected = choice;
                 }
             }
         });
         name(&picker, "Environment for the run");
-        picker.on_hover_text(shown);
+        widgets::describe_production(&picker, production);
+        picker.on_hover_text(caption.as_ref());
     });
 }
 

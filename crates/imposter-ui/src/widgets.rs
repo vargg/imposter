@@ -1479,12 +1479,47 @@ pub const fn env_color_name(color: EnvColor) -> &'static str {
         EnvColor::Green => "Green",
         EnvColor::Blue => "Blue",
         EnvColor::Purple => "Purple",
+        EnvColor::Teal => "Teal",
+        EnvColor::Pink => "Pink",
     }
 }
 
-/// An environment's name after a dot in its color; the name alone when it has none.
-pub fn env_text(name: &str, color: Option<EnvColor>, font: FontId, text: Color32) -> LayoutJob {
+pub(crate) fn production_badge(job: &mut LayoutJob, font: &FontId) {
+    job.append(
+        "PROD ",
+        0.0,
+        TextFormat::simple(crate::theme::semibold(font.size), palette().text),
+    );
+}
+
+pub(crate) fn environment_name(name: &str, production: bool) -> std::borrow::Cow<'_, str> {
+    if production {
+        format!("PROD {name}").into()
+    } else {
+        name.into()
+    }
+}
+
+pub(crate) fn describe_production(response: &egui::Response, production: bool) {
+    if production {
+        response
+            .ctx
+            .accesskit_node_builder(response.id, |node| node.set_description("Production"));
+    }
+}
+
+/// An environment's name with its production badge and color dot when present.
+pub fn env_text(
+    name: &str,
+    color: Option<EnvColor>,
+    production: bool,
+    font: FontId,
+    text: Color32,
+) -> LayoutJob {
     let mut job = LayoutJob::default();
+    if production {
+        production_badge(&mut job, &font);
+    }
     if let Some(color) = color {
         job.append(
             "● ",
@@ -1501,13 +1536,17 @@ pub fn env_text(name: &str, color: Option<EnvColor>, font: FontId, text: Color32
 pub fn env_option_text(
     name: &str,
     color: Option<EnvColor>,
+    production: bool,
     font: FontId,
     text: Color32,
 ) -> LayoutJob {
     if color.is_some() {
-        return env_text(name, color, font, text);
+        return env_text(name, color, production, font, text);
     }
     let mut job = LayoutJob::default();
+    if production {
+        production_badge(&mut job, &font);
+    }
     job.append(
         "● ",
         0.0,
@@ -1517,10 +1556,8 @@ pub fn env_option_text(
     job
 }
 
-/// Swatches for an environment's color: none, then each color, one selected. Returns
-/// whether the user chose one.
-pub fn env_swatches(ui: &mut Ui, color: &mut Option<EnvColor>) -> bool {
-    let mut chosen = false;
+/// Swatches for an environment's color, including No color.
+pub fn env_swatches(ui: &mut Ui, color: &mut Option<EnvColor>) {
     let side = crate::theme::spacing().control;
     ui.horizontal(|ui| {
         for choice in std::iter::once(None).chain(EnvColor::ALL.map(Some)) {
@@ -1558,12 +1595,10 @@ pub fn env_swatches(ui: &mut Ui, color: &mut Option<EnvColor>) -> bool {
             }
             if response.clicked() {
                 *color = choice;
-                chosen = true;
             }
             response.on_hover_text(label);
         }
     });
-    chosen
 }
 
 /// The grip in the middle of a split's `handle`: a short bar across the split, in the

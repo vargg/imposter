@@ -87,6 +87,7 @@ pub struct Environment {
     pub id: String,
     pub name: String,
     pub color: Option<EnvColor>,
+    pub production: Option<bool>,
     /// Off: the file lists names only, and values stay in the user's profile.
     pub share_values: bool,
     pub variables: Variables,
@@ -219,6 +220,8 @@ struct EnvironmentFile {
     name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     color: Option<EnvColor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    production: Option<bool>,
     #[serde(default = "yes", skip_serializing_if = "is_true")]
     share_values: bool,
     #[serde(default, skip_serializing_if = "Variables::is_empty")]
@@ -673,6 +676,7 @@ pub fn render_owned(project: &Project) -> HashMap<String, (String, Vec<u8>)> {
             id: environment.id.clone(),
             name: environment.name.clone(),
             color: environment.color,
+            production: environment.production,
             share_values: environment.share_values,
             variables: if environment.share_values {
                 environment.variables.clone()
@@ -840,6 +844,7 @@ pub fn read_owned(
                 id: file.id,
                 name: name(path, file.name)?,
                 color: file.color,
+                production: file.production,
                 share_values: file.share_values,
                 variables: file.variables,
                 saved_values: file.saved_values,

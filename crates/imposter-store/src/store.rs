@@ -27,6 +27,8 @@ pub struct Tx<'a> {
     staged: RefCell<Option<State>>,
     /// The folder was replaced by another one: its files are read, not written.
     switched: Cell<bool>,
+    /// A metadata upgrade keeps the original file paths.
+    keep_paths: Cell<bool>,
 }
 
 impl std::ops::Deref for Tx<'_> {
@@ -55,6 +57,14 @@ impl Tx<'_> {
         let mut staged = self.staged.borrow_mut();
         let state = staged.get_or_insert_with(|| self.committed.clone());
         f(state, &self.sql)
+    }
+
+    pub(crate) fn write_at_existing_paths<R>(
+        &self,
+        f: impl FnOnce(&mut State, &Connection) -> Result<R, StoreError>,
+    ) -> Result<R, StoreError> {
+        self.keep_paths.set(true);
+        self.write(f)
     }
 
     /// Use `state` (another folder, just read) from now on; nothing is written to it.
@@ -181,6 +191,7 @@ fn run<T>(
         committed,
         staged: RefCell::new(None),
         switched: Cell::new(false),
+        keep_paths: Cell::new(false),
     };
     let outcome = catch_unwind(AssertUnwindSafe(|| work(&tx)));
     let Tx {
@@ -188,6 +199,7 @@ fn run<T>(
         committed,
         staged,
         switched,
+        keep_paths,
     } = tx;
     // Whatever happens below, the thread keeps a folder: the committed one unless a staged
     // one was written and committed.
@@ -198,7 +210,7 @@ fn run<T>(
                 Some(mut staged) => {
                     // Files first: a refused write drops `sql`, which rolls it back.
                     if !switched.get() {
-                        staged.write_changes(state)?;
+                        staged.write_changes(state, keep_paths.get())?;
                     }
                     sql.commit()?;
                     *state = staged;

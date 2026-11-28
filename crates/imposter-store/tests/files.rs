@@ -26,6 +26,40 @@ fn open(dir: &Path) -> Store {
 }
 
 #[test]
+fn a_production_upgrade_checks_the_disk_snapshot_and_keeps_existing_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let environments_dir = dir.path().join("collections/environments");
+    std::fs::create_dir_all(&environments_dir).unwrap();
+    let path = environments_dir.join("hand-named.yaml");
+    let legacy = "id: live\nname: Production\ncolor: red\n";
+    std::fs::write(&path, legacy).unwrap();
+    let store = open(dir.path());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), legacy);
+
+    let outside = format!("{legacy}variables: {{region: eu}}\n");
+    std::fs::write(&path, &outside).unwrap();
+    let error = store
+        .call_blocking(files::upgrade_environment_production)
+        .unwrap_err();
+    assert!(error.to_string().contains("environments/hand-named.yaml"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), outside);
+    assert!(store.call_blocking(environments::environments).unwrap()[0].production);
+
+    store.call_blocking(files::reload).unwrap();
+    store
+        .call_blocking(files::upgrade_environment_production)
+        .unwrap();
+    let upgraded = std::fs::read_to_string(&path).unwrap();
+    assert!(upgraded.contains("production: true"));
+    assert!(upgraded.contains("region: eu"));
+    assert_eq!(folder(dir.path()).len(), 1);
+    store
+        .call_blocking(files::upgrade_environment_production)
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), upgraded);
+}
+
+#[test]
 fn an_edit_writes_only_its_own_file() {
     let dir = tempfile::tempdir().unwrap();
     let store = open(dir.path());

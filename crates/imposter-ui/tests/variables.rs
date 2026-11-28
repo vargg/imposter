@@ -489,7 +489,7 @@ fn environments_are_created_renamed_and_deleted() {
     ));
 
     support::open_environment_menu(&mut app.harness, "Staging");
-    click(&mut app.harness, "Edit name and color…");
+    click(&mut app.harness, "Edit environment…");
     app.harness.run_steps(2);
     support::text_input(&app.harness, "Name").type_text(" EU");
     app.harness.run_steps(1);
@@ -1389,7 +1389,7 @@ fn clear_all_is_in_the_menu_and_asks_before_removing() {
     );
     click(&mut app.harness, "Variable actions");
     assert!(
-        app.harness.query_by_label("Edit name and color…").is_none(),
+        app.harness.query_by_label("Edit environment…").is_none(),
         "Global cannot be renamed"
     );
     click(&mut app.harness, "Clear all variables…");

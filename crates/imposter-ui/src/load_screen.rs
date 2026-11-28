@@ -27,7 +27,7 @@ pub const RUNS_KEPT: usize = 10;
 pub enum LoadAction {
     /// Pick the request to run, from the palette.
     Choose,
-    /// Run it: `confirmed` once a red environment's question was answered.
+    /// Run it: `confirmed` once a production environment's question was answered.
     Start {
         confirmed: bool,
     },

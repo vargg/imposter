@@ -50,7 +50,7 @@ pub const COMMANDS: [CommandHelp; 7] = [
     CommandHelp {
         name: "envs",
         arguments: "[--project DIR] [--file FILE] [--text]",
-        help: "List environments (red is production), globals and collections with their variable names, never values.",
+        help: "List environments with production status, globals and collections with their variable names, never values.",
     },
     CommandHelp {
         name: "send",

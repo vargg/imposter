@@ -714,6 +714,7 @@ impl Decoder {
                     variables,
                     saved_values: SavedValues::default(),
                     color: None,
+                    production: None,
                 });
             }
             Some(_) => return Err(PostmanError::CompanionScope),

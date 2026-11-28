@@ -75,7 +75,7 @@ pub struct AppSettings {
     pub history_max_entries: u64,
     pub history_max_bytes: u64,
     /// Whether the command line (`imposter send`, an agent through it) may use environments
-    /// marked red. Set in the app, never by a command-line flag an agent could add.
+    /// marked Production. Set in the app, never by a command-line flag an agent could add.
     pub allow_production_from_cli: bool,
 }
 

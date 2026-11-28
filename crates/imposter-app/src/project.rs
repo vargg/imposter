@@ -126,6 +126,7 @@ fn documents(project: &Project) -> Vec<NativeDocument> {
             variables: e.variables.clone(),
             saved_values: e.saved_values.clone(),
             color: e.color,
+            production: e.production,
         })
         .collect();
     project

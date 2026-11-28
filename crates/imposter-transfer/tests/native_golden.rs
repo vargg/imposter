@@ -112,7 +112,8 @@ fn the_marker_and_a_known_version_are_required() {
     assert!(decode(with("imposter", "3").as_bytes()).is_ok());
     assert!(decode(with("imposter", "4").as_bytes()).is_ok());
     assert!(decode(with("imposter", "5").as_bytes()).is_ok());
-    for (format, version) in [("poster", "1"), ("imposter", "1"), ("imposter", "6")] {
+    assert!(decode(with("imposter", "6").as_bytes()).is_ok());
+    for (format, version) in [("poster", "1"), ("imposter", "1"), ("imposter", "7")] {
         assert!(
             decode(with(format, version).as_bytes()).is_err(),
             "{format} {version}"
@@ -189,6 +190,8 @@ fn environment_colors_are_known_names_left_out_when_unset() {
         "\"environments\": [{\"name\": \"Prod\", \"color\": \"red\"}, {\"name\": \"Dev\"}]",
     );
     let document = decode(colored.as_bytes()).unwrap();
+    assert!(document.environments[0].is_production());
+    assert!(!document.environments[1].is_production());
     assert_eq!(
         document
             .environments
@@ -200,9 +203,33 @@ fn environment_colors_are_known_names_left_out_when_unset() {
     let encoded = String::from_utf8(encode(&document)).unwrap();
     assert_eq!(encoded.matches("\"color\"").count(), 1, "{encoded}");
     assert!(
-        decode(colored.replace("\"red\"", "\"pink\"").as_bytes()).is_err(),
+        decode(colored.replace("\"red\"", "\"orange\"").as_bytes()).is_err(),
         "only known colors"
     );
+}
+
+#[test]
+fn production_metadata_and_new_swatches_need_version_6_and_round_trip() {
+    let minimal = std::fs::read_to_string(fixtures().join("native/minimal.imposter.json")).unwrap();
+    for (field, production) in [
+        (r#""color":"red","production":false"#, false),
+        (r#""production":true"#, true),
+        (r#""color":"teal""#, false),
+        (r#""color":"pink""#, false),
+    ] {
+        let older = minimal.replace(
+            "\"environments\": []",
+            &format!(r#""environments": [{{"name":"Cluster",{field}}}]"#),
+        );
+        let error = decode(older.as_bytes()).unwrap_err();
+        assert!(error.to_string().contains("need format version 6"));
+        let current = older.replace("\"version\": 2", "\"version\": 6");
+        let mut document = decode(current.as_bytes()).unwrap();
+        assert_eq!(document.environments[0].is_production(), production);
+        document.fit_version();
+        assert_eq!(document.version, Version::V6);
+        assert_eq!(decode(&encode(&document)).unwrap(), document);
+    }
 }
 
 #[test]

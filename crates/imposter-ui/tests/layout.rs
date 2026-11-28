@@ -1251,6 +1251,11 @@ fn walk_variable_scopes(app: &mut support::App, check: &mut impl FnMut(&mut supp
     support::open_screen(&mut app.harness, "Variables");
     settle(&mut app.harness);
     check(app, "Global variables");
+    click(&mut app.harness, "New environment");
+    support::text_input(&app.harness, "Name").type_text("Prod");
+    check(app, "environment dialog with the production hint");
+    app.harness.key_press(egui::Key::Escape);
+    app.harness.run_steps(2);
     app.harness.state_mut().state.variables.loaded = false;
     check(app, "Variables loading");
     app.harness.state_mut().state.variables.loaded = true;
@@ -1510,6 +1515,7 @@ fn no_control_runs_past_the_window_or_overlaps_another() {
                                 prod.id,
                                 Some(imposter_app::core::model::EnvColor::Red),
                             )?;
+                            env::set_environment_production(db, prod.id, true)?;
                             env::set_active_environment(db, Some(prod.id))?;
                             env::create_environment(
                                 db,

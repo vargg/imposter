@@ -14,7 +14,7 @@ use imposter_app::executor;
 use imposter_app::http::destination::Destinations;
 use imposter_app::project::{AgentProject, RequestEdit, TargetKind};
 use imposter_app::runner::Options;
-use imposter_core::model::{EnvColor, Variables};
+use imposter_core::model::Variables;
 use imposter_core::prepare::PreparedBody;
 use imposter_core::redact::Redactor;
 use imposter_core::run_report::{Meta, RunReport};
@@ -383,9 +383,10 @@ impl Session {
             .select(&params.id, self.args.environment.as_deref(), &self.values)
             .map_err(|e| e.to_string())?;
         let production = project.folder.documents.first().is_some_and(|document| {
-            document.environments.iter().any(|env| {
-                env.name.as_str() == params.environment && env.color == Some(EnvColor::Red)
-            })
+            document
+                .environments
+                .iter()
+                .any(|env| env.name.as_str() == params.environment && env.is_production())
         });
         Ok((target.path.to_string(), requests, production))
     }

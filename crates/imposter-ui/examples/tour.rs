@@ -218,6 +218,7 @@ fn seed(dir: &Path, base: &str) {
                 &vars(&[("base", "https://api.example.com"), ("token", "")]),
             )?;
             environments::set_environment_color(db, production.id, Some(EnvColor::Red))?;
+            environments::set_environment_production(db, production.id, true)?;
             environments::set_active_environment(db, Some(dev.id))?;
             secrets::write(
                 db,

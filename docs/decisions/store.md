@@ -125,35 +125,24 @@ Part of the [Imposter agent manual](../../AGENTS.md). Decisions governing SQLite
   effect are local over shared. Saving on the Variables screen (`scopes::write`) makes what
   it shows the shared values and clears the local ones.
 
-- **An environment may have a color** (`model::EnvColor`: red, yellow, green, blue, purple,
-  or none), stored by name in the environment's file, which refuses other names
-  and exported in native version 2; Postman has no equivalent and leaves it out. A new
-  environment is offered red when a whole word of its name is `prod`, `production` or `live`
-  (`EnvColor::suggested_for`), so "delivery" is not. Why: the environment in use, above all
-  production, must be recognisable before Send (user's choice); a name pattern alone guessed
-  wrong, so the user picks and the pattern only suggests. Colors are names, not RGB, so each
-  theme draws them with checked contrast. Orange is not offered: it is the accent, and an
-  orange environment read as focus (Phase 5 review, Q19; dropped before V4 was released).
-  - **Choosing:** the New and Edit environment dialogs have swatches (No color, then the
-    five; radio buttons to screen readers). A new environment's color follows its name until
-    the user picks one, and says "Suggested for production environments" meanwhile; editing
-    never changes it by itself. On the Variables screen, "⋯ → Edit name and color…".
-  - **Showing:** the header's picker names the active environment on screen. A
-    colored one fills it with its color's tint, its name semibold in that color after a
-    "●". Without a color the picker is plain. A stripe of the full color on its left
-    edge was dropped: the tint, the name's color and the dot already said it (user's note). The idle button always reads "Send". Its hover text ("Send with Prod"
-    with the shortcut hint) and accessible description ("Sends with the Prod environment")
-    name the active environment with or without a color. The picker's options and the
-    palette's environment rows have the dot. Every shade is ≥4.5:1 on every background
-    and on its own tint (`theme.rs` tests). Why: few people read the button's words, and a
-    long name cut the label or squeezed the URL field. A pill above Send repeated the name
-    already shown in the picker and status bar, and a small dot still did not read as a sure
-    sign (user's note). Send keeps the accent because coloring it by environment would
-    break "orange means primary", and a red Send read as an error. A colored rim around
-    the request bar was rejected because the shades also serve as status tones. A green
-    rim read as success and a red one as an error. Hue alone failed colour-blind users
-    (Q17, Q18). Not done: an imported or migrated "Production" still arrives without a
-    color.
+- **Environment color and production status are separate.** Seven named swatches and No
+  color let teams label their environments. Each theme draws the colors with checked
+  contrast. Orange is reserved for the app accent because it reads as focus. Production
+  is an explicit checkbox. A new name containing the whole word `prod`, `production` or
+  `live` prompts the user to consider checking it. This keeps a name or color from
+  silently changing which execution protections apply.
+  - **Legacy files:** an absent `production` field retains the old red convention.
+    The desktop writes `production: true` to legacy red files when it opens the folder,
+    using the existing file paths and store conflict checks. A failed write reports its
+    location and continues to read legacy flags. CLI and MCP resolve the same flags
+    in read-only operations. A red environment marked ordinary is saved with
+    `production: false`; the default can be omitted for other colors.
+  - **Showing:** the header uses the active environment's color for a tint, a dot and its
+    name. Production environments get a visible **PROD** marker before the name and an
+    accessible description in the header and environment lists. This keeps the marker
+    legible when names truncate and gives users a cue independent of hue. The Send
+    tooltip names the environment. Swatches and tinted names are checked for contrast
+    in both themes, and UI tests exercise editing, display, and migration.
   - **Managing:** the picker ends with "Manage environments…", which opens Variables on the
     active environment (Global without one), through the Variables guard.
 

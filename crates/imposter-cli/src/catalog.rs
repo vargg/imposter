@@ -437,20 +437,13 @@ fn envs_text(environments: &Environments) -> String {
         text.push_str("  none\n");
     }
     for environment in &environments.environments {
-        let name = match environment.color {
-            Some(imposter_app::core::model::EnvColor::Red) => {
-                format!("{} (red: production)", environment.name)
-            }
-            Some(color) => format!(
-                "{} ({})",
-                environment.name,
-                serde_json::to_value(color)
-                    .ok()
-                    .and_then(|v| v.as_str().map(str::to_owned))
-                    .unwrap_or_default()
-            ),
-            None => environment.name.clone(),
-        };
+        let mut name = environment.name.clone();
+        if let Some(color) = environment.color {
+            let _ = write!(name, " ({})", color.name());
+        }
+        if environment.production == Some(true) {
+            name.push_str(" [production]");
+        }
         scope_line(&mut text, &name, &environment.variables);
         secret_line(&mut text, &environment.secrets);
     }

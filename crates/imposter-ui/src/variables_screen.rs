@@ -145,9 +145,10 @@ fn scope_list(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
                 environment.name.clone()
             };
             let menu_name = format!("Actions for environment {}", environment.name);
+            let label = widgets::environment_name(&environment.name, environment.production);
             let (row, menu) = widgets::list_row(
                 ui,
-                &environment.name,
+                &label,
                 ListIcon::Dot(environment.color.map(theme::env_color)),
                 current == scope,
                 ListEnd::Menu {
@@ -158,9 +159,15 @@ fn scope_list(state: &State, ui: &mut Ui, actions: &mut Vec<Action>) {
             );
             name(&row, &format!("Environment · {}", environment.name));
             if active {
-                row.ctx.accesskit_node_builder(row.id, |node| {
-                    node.set_description(ACTIVE_HINT);
-                });
+                let description = if environment.production {
+                    format!("Production. {ACTIVE_HINT}")
+                } else {
+                    ACTIVE_HINT.to_owned()
+                };
+                row.ctx
+                    .accesskit_node_builder(row.id, |node| node.set_description(description));
+            } else {
+                widgets::describe_production(&row, environment.production);
             }
             select_scope(&row, scope, actions);
             environment_menu(ui, &row, menu.as_ref(), environment.id, actions);
@@ -232,7 +239,7 @@ fn environment_menu(
         None
     };
     egui::Popup::menu(row).open_memory(open).show(|ui| {
-        let edit = button(ui, Variant::Ghost, None, "Edit name and color…");
+        let edit = button(ui, Variant::Ghost, None, "Edit environment…");
         if keyboard || assistive {
             edit.request_focus();
         }

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use egui::{Id, RichText, Ui};
 use imposter_app::core::ids::{CollectionId, EnvironmentId, FolderId};
-use imposter_app::core::model::EnvColor;
+use imposter_app::core::model::{EnvColor, production_environment_name};
 use imposter_app::transfer::ImportPreview;
 
 use crate::icons::{self, Icon};
@@ -40,9 +40,9 @@ pub enum ConfirmPurpose {
     DiscardOnClose,
     /// Write a Postman export despite the listed limitations.
     PostmanExport,
-    /// Start a load test against a red (production) environment.
+    /// Start a load test against a production environment.
     StartLoad,
-    /// Start a run against a red (production) environment.
+    /// Start a run against a production environment.
     StartRun,
 }
 
@@ -96,8 +96,8 @@ pub enum Dialog {
         id: Option<EnvironmentId>,
         name: String,
         color: Option<EnvColor>,
-        /// Whether the user chose the color; until then a new environment's follows its name.
-        chosen: bool,
+        production: bool,
+        production_changed: bool,
         /// Write its values to its file; off keeps them on this computer.
         share: bool,
     },
@@ -174,6 +174,7 @@ pub enum Outcome {
         id: Option<EnvironmentId>,
         name: String,
         color: Option<EnvColor>,
+        production: Option<bool>,
         share: bool,
     },
     Confirmed(ConfirmPurpose),
@@ -344,13 +345,14 @@ impl Dialog {
         }
     }
 
-    /// A new environment: no name yet, so no color.
+    /// A new environment with default display and production settings.
     pub fn new_environment() -> Self {
         Self::Environment {
             id: None,
             name: String::new(),
             color: None,
-            chosen: false,
+            production: false,
+            production_changed: false,
             share: true,
         }
     }
@@ -359,13 +361,15 @@ impl Dialog {
         id: EnvironmentId,
         name: &str,
         color: Option<EnvColor>,
+        production: bool,
         share: bool,
     ) -> Self {
         Self::Environment {
             id: Some(id),
             name: name.to_owned(),
             color,
-            chosen: true,
+            production,
+            production_changed: false,
             share,
         }
     }
@@ -565,24 +569,26 @@ impl Dialog {
                 id,
                 name: value,
                 color,
-                chosen,
+                production,
+                production_changed,
                 share,
             } => {
-                if name_field(ui, "Name", value).changed() && !*chosen {
-                    *color = EnvColor::suggested_for(value);
-                }
+                name_field(ui, "Name", value);
                 ui.vertical(|ui| {
-                    if !*chosen && color.is_some() {
-                        widgets::label_with_help(
-                            ui,
-                            "Color",
-                            "Suggested for production environments",
+                    ui.label("Color");
+                    widgets::env_swatches(ui, color);
+                });
+                ui.horizontal(|ui| {
+                    *production_changed |=
+                        widgets::checkbox(ui, production, "Production").changed();
+                    // Keep the remaining controls in place while the name changes.
+                    if id.is_none() && !*production && production_environment_name(value) {
+                        ui.add(
+                            egui::Label::new(theme::meta(
+                                "Mark this environment if it targets production.",
+                            ))
+                            .truncate(),
                         );
-                    } else {
-                        ui.label("Color");
-                    }
-                    if widgets::env_swatches(ui, color) {
-                        *chosen = true;
                     }
                 });
                 ui.horizontal(|ui| {
@@ -602,6 +608,7 @@ impl Dialog {
                         id: *id,
                         name: value.trim().to_owned(),
                         color: *color,
+                        production: (id.is_none() || *production_changed).then_some(*production),
                         share: *share,
                     }),
                 )
@@ -880,12 +887,12 @@ impl Dialog {
         }
     }
 
-    /// Many requests against a red environment, which usually means production.
+    /// Many requests against a production environment.
     pub fn start_load(environment: &str, requests: u32, request: &str) -> Self {
         Self::confirm(
             &format!("Load test {environment}?"),
             format!(
-                "This sends \"{request}\" {} times with the {environment} environment.",
+                "This sends \"{request}\" {} times with the {environment} environment. The environment is marked Production.",
                 crate::load_screen::count_text(u64::from(requests))
             ),
             "Start load test",
@@ -896,7 +903,9 @@ impl Dialog {
     pub fn start_run(environment: &str, target: &str) -> Self {
         Self::confirm(
             &format!("Run against {environment}?"),
-            format!("This sends every request in \"{target}\" with the {environment} environment."),
+            format!(
+                "This sends every request in \"{target}\" with the {environment} environment. The environment is marked Production."
+            ),
             "Start run",
             ConfirmPurpose::StartRun,
         )

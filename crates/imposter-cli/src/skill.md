@@ -14,7 +14,7 @@ in the app is what runs.
    captures and scripts, and every `{{variable}}` it uses with where it is defined for
    that environment, or `undefined`. Values are never shown, only names: a credential
    reads `{{token}}`, or `«redacted»` when it was typed in literally.
-3. `imposter envs`: the environments (red means production), globals and collections,
+3. `imposter envs`: the environments with their production status, globals and collections,
    with the names of their variables. Use it to choose `--env`.
 4. `imposter send <REQUEST> --env NAME`: run it and read the result (below). A run sends
    exactly what is saved; custom values go through variables (see "Changing what is sent").
@@ -38,7 +38,7 @@ separated by `/` (`Shop API / Users / Create user`; spaces around `/` are option
 saved request, so one failed run shows the choices.
 
 Only the environment named with `--env` applies, never the one the app has active. An
-environment marked red (production) is refused unless the user has allowed it in the app;
+environment marked Production is refused unless the user has allowed it in the app;
 do not look for a way around that, ask the user. Every run is kept in the app's History,
 marked as the command line's, so the user can review what ran. Values that captures and
 scripts set stay in the run and change none of the user's variables.

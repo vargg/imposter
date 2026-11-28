@@ -67,6 +67,7 @@ fn profile(dir: &Path) {
             environments::create_environment(db, "Dev", &vars(&[("token", SECRET)]))?;
             let prod = environments::create_environment(db, "Prod", &vars(&[("token", SECRET)]))?;
             environments::set_environment_color(db, prod.id, Some(EnvColor::Red))?;
+            environments::set_environment_production(db, prod.id, true)?;
             let shop = collections::create_collection(
                 db,
                 "Shop API",
@@ -185,13 +186,13 @@ fn envs_list_scopes_by_variable_name() {
     let envs = json_of(&run(&["envs"], data.path()));
     assert_eq!(
         envs["environments"][1],
-        json!({"name": "Prod", "color": "red", "variables": ["token"]})
+        json!({"name": "Prod", "color": "red", "production": true, "variables": ["token"]})
     );
     assert_eq!(envs["globals"], json!(["token"]));
     let text = run(&["envs", "--text"], data.path());
     assert_eq!(
         text.stdout,
-        "Environments:\n  Dev: token\n  Prod (red: production): token\n\
+        "Environments:\n  Dev: token\n  Prod (red) [production]: token\n\
          Globals:\n  Global: token\nCollections:\n  Shop API: base\n"
     );
 }

@@ -46,7 +46,7 @@ fn request(name: &str, method: &str, url: &str, position: i64, extra: Value) -> 
 
 /// "API": Flow (Create captures the id, Read uses it), Broken (Fails, then After), Env (one
 /// request naming `{{who}}`) and Slow (one that never answers, then After). Dev is active;
-/// Other and Prod (red) are not.
+/// Other and Prod (blue) are not.
 fn fixture() -> Fixture {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -60,7 +60,7 @@ fn fixture() -> Fixture {
     }));
     let status = |code: &str| json!([{"selector": "status", "op": "equals", "expected": code}]);
     let document = json!({
-        "format": "imposter", "version": 2,
+        "format": "imposter", "version": 6,
         "collection": {
             "name": "API",
             "variables": {"base": server.url, "slow": hang.url},
@@ -87,8 +87,8 @@ fn fixture() -> Fixture {
         },
         "environments": [
             {"name": "Dev", "variables": {"who": "dev"}},
-            {"name": "Other", "variables": {"who": "other"}},
-            {"name": "Prod", "variables": {"who": "prod"}, "color": "red"}
+            {"name": "Other", "variables": {"who": "other"}, "color": "red", "production": false},
+            {"name": "Prod", "variables": {"who": "prod"}, "color": "blue", "production": true}
         ]
     });
     let app = start_with(move |store| {

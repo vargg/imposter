@@ -404,7 +404,7 @@ fn draw_category(state: &mut State, ui: &mut Ui, category: Category) {
                         "Allow production environments",
                         concat!(
                             "imposter send and agents using it may run requests with environments ",
-                            "marked red. A command-line flag cannot turn this on; a program ",
+                            "marked Production. A command-line flag cannot turn this on; a program ",
                             "that edits the app's database can.",
                         ),
                     ),

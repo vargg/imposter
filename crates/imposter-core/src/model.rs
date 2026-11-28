@@ -87,8 +87,7 @@ impl SavedValues {
     }
 }
 
-/// A color a user gives an environment, so the one in use is recognisable at a glance (a red
-/// production environment). Stored and exported by name.
+/// A display color for an environment, stored and exported by name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum EnvColor {
@@ -97,15 +96,19 @@ pub enum EnvColor {
     Green,
     Blue,
     Purple,
+    Teal,
+    Pink,
 }
 
 impl EnvColor {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::Red,
         Self::Yellow,
         Self::Green,
         Self::Blue,
         Self::Purple,
+        Self::Teal,
+        Self::Pink,
     ];
 
     /// The stored and exported name.
@@ -116,24 +119,33 @@ impl EnvColor {
             Self::Green => "green",
             Self::Blue => "blue",
             Self::Purple => "purple",
+            Self::Teal => "teal",
+            Self::Pink => "pink",
         }
     }
 
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|color| color.name() == name)
     }
+}
 
-    /// The color offered for a new environment: red when a word of its name says production
-    /// ("prod", "production", "live"), whole words only, so "delivery" stays uncolored.
-    pub fn suggested_for(name: &str) -> Option<Self> {
-        name.split(|c: char| !c.is_alphanumeric())
-            .any(|word| {
-                ["prod", "production", "live"]
-                    .iter()
-                    .any(|production| word.eq_ignore_ascii_case(production))
-            })
-            .then_some(Self::Red)
-    }
+/// Files written before the explicit setting used red to mark production.
+pub fn environment_is_production(color: Option<EnvColor>, production: Option<bool>) -> bool {
+    production.unwrap_or(color == Some(EnvColor::Red))
+}
+
+/// Omit the default when an older reader would interpret the absence the same way.
+pub fn environment_production_field(color: Option<EnvColor>, production: bool) -> Option<bool> {
+    (production || color == Some(EnvColor::Red)).then_some(production)
+}
+
+/// A name can suggest the setting while the user is creating an environment.
+pub fn production_environment_name(name: &str) -> bool {
+    name.split(|c: char| !c.is_alphanumeric()).any(|word| {
+        ["prod", "production", "live"]
+            .iter()
+            .any(|production| word.eq_ignore_ascii_case(production))
+    })
 }
 
 fn yes() -> bool {
@@ -796,11 +808,11 @@ mod tests {
             );
         }
         assert_eq!(EnvColor::from_name("Red"), None);
-        assert!(serde_json::from_str::<EnvColor>("\"pink\"").is_err());
+        assert!(serde_json::from_str::<EnvColor>("\"orange\"").is_err());
     }
 
     #[test]
-    fn production_names_suggest_red_by_whole_word() {
+    fn production_names_trigger_a_hint_by_whole_word() {
         for name in [
             "Production",
             "prod",
@@ -809,12 +821,12 @@ mod tests {
             "eu live 2",
             "api.prod",
         ] {
-            assert_eq!(EnvColor::suggested_for(name), Some(EnvColor::Red), "{name}");
+            assert!(production_environment_name(name), "{name}");
         }
         for name in [
             "Dev", "Staging", "delivery", "products", "prodigy", "olive", "",
         ] {
-            assert_eq!(EnvColor::suggested_for(name), None, "{name}");
+            assert!(!production_environment_name(name), "{name}");
         }
     }
 

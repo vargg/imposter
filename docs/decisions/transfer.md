@@ -4,7 +4,7 @@ Part of the [Imposter agent manual](../../AGENTS.md). Decisions governing file f
 
 ## Decisions
 
-- **Native format: `.imposter.json`, marked `"format": "imposter"`, version 2, 3 or 4.** Version 2
+- **Native format: `.imposter.json`, marked `"format": "imposter"`, versions 2–6.** Version 2
   holds a collection with its folders, requests, checks, captures, variables, saved values,
   environments and colors. The marker and version are required and unknown fields are
   refused at every level, so a file from another tool is refused rather than half-read; a
@@ -28,6 +28,9 @@ Part of the [Imposter agent manual](../../AGENTS.md). Decisions governing file f
   (`RequestAuth::api_key`, `oauth2`), a request's own cookie jar setting
   (`Options::cookie_jar`) and event stream limits (`stream_seconds`, `stream_events`),
   all left out of the JSON when unset, so other documents keep their bytes, by the same rule.
+  Version 6 adds the explicit production field and the Teal and Pink environment colors.
+  A red environment with an absent field uses the legacy production rule. An older
+  document with any version 6 field or color is refused, naming the environment.
 
 - **The collections folder format** (`store::files::format`, format `imposter-project`,
   version 1): one YAML file per request, per folder (`folder.yaml` in its directory),

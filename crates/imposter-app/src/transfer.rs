@@ -184,6 +184,10 @@ pub fn snapshot(db: &Tx<'_>, scope: &ExportScope) -> Result<NativeDocument, Stor
                 variables: environment.variables,
                 saved_values: scopes::saved_values(db, Scope::Environment(environment.id))?,
                 color: environment.color,
+                production: imposter_core::model::environment_production_field(
+                    environment.color,
+                    environment.production,
+                ),
             });
         }
     }
@@ -323,6 +327,7 @@ pub fn commit(db: &Tx<'_>, preview: &ImportPreview) -> Result<CollectionId, Stor
         if environment.color.is_some() {
             environments::set_environment_color(db, created.id, environment.color)?;
         }
+        environments::set_environment_production(db, created.id, environment.is_production())?;
         if !environment.saved_values.is_empty() {
             scopes::write(
                 db,

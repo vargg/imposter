@@ -23,7 +23,7 @@ fn vars(pairs: &[(&str, &str)]) -> Variables {
 }
 
 /// "Shop API / Users / List users" with a capture, globals, an active Dev environment and a
-/// red Prod one.
+/// blue production one.
 async fn profile(base: &str) -> (tempfile::TempDir, Store) {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("imposter.db")).unwrap();
@@ -34,7 +34,8 @@ async fn profile(base: &str) -> (tempfile::TempDir, Store) {
             let dev = environments::create_environment(db, "Dev", &vars(&[("scope", "dev")]))?;
             environments::set_active_environment(db, Some(dev.id))?;
             let prod = environments::create_environment(db, "Prod", &vars(&[("scope", "prod")]))?;
-            environments::set_environment_color(db, prod.id, Some(EnvColor::Red))?;
+            environments::set_environment_color(db, prod.id, Some(EnvColor::Blue))?;
+            environments::set_environment_production(db, prod.id, true)?;
             let shop = collections::create_collection(db, "Shop API", "", &Variables::new())?;
             let users = collections::create_folder(db, shop.id, None, "Users", "", 0)?;
             collections::create_request(

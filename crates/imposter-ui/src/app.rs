@@ -73,6 +73,15 @@ fn failure(error: impl std::fmt::Display) -> Failure {
     error.to_string()
 }
 
+async fn upgrade_environment_files(db: &StoreHandle) -> Option<String> {
+    let error = db.call(files::upgrade_environment_production).await.err()?;
+    // A conflict or partial I/O failure can leave a newer snapshot on disk.
+    let _ = db.call(files::reload).await;
+    Some(format!(
+        "Could not upgrade production environments: {error}"
+    ))
+}
+
 /// What startup reads in one database command.
 #[derive(Debug, Clone)]
 pub struct Startup {
@@ -88,6 +97,7 @@ pub struct Startup {
     load_form: crate::load_screen::LoadForm,
     folder: PathBuf,
     folder_error: Option<String>,
+    upgrade_warning: Option<String>,
     globals_shared: bool,
 }
 
@@ -134,6 +144,7 @@ pub struct Reloaded {
 pub struct Switched {
     folder: PathBuf,
     folder_error: Option<String>,
+    upgrade_warning: Option<String>,
     globals_shared: bool,
     collections: Vec<Collection>,
     environments: Vec<Environment>,
@@ -1488,38 +1499,43 @@ impl ImposterApp {
             autosave_held: false,
         };
         app.state.response.clear();
-        app.task(
-            |db| {
-                Ok(Startup {
-                    settings: kv::app_settings(db)?,
-                    collections: collections::collections(db)?,
-                    environments: environments::environments(db)?,
-                    active_environment: environments::active_environment(db)?,
-                    last: kv::get(db, Table::UiState, LAST_KEY)?.unwrap_or_default(),
-                    // A convenience list: an unreadable one starts empty rather than failing.
-                    recent: kv::get(db, Table::UiState, RECENT_KEY)
-                        .ok()
-                        .flatten()
-                        .unwrap_or_default(),
-                    // A preference too: unreadable means the defaults.
-                    appearance: kv::get(db, Table::UiState, APPEARANCE_KEY)
-                        .ok()
-                        .flatten()
-                        .unwrap_or_default(),
-                    layout: kv::get(db, Table::UiState, LAYOUT_KEY)?.unwrap_or(Value::Null),
-                    draft: kv::get(db, Table::UiState, DRAFT_KEY)?.flatten(),
-                    // A convenience: unreadable means the defaults.
-                    load_form: kv::get(db, Table::UiState, LOAD_KEY)
-                        .ok()
-                        .flatten()
-                        .unwrap_or_default(),
-                    folder: db.folder(),
-                    folder_error: db.folder_error(),
-                    globals_shared: environments::globals_shared(db),
+        let db = app.db.clone();
+        app.bridge.spawn(move |_| async move {
+            let upgrade_warning = upgrade_environment_files(&db).await;
+            let result = db
+                .call(move |db| {
+                    Ok(Startup {
+                        settings: kv::app_settings(db)?,
+                        collections: collections::collections(db)?,
+                        environments: environments::environments(db)?,
+                        active_environment: environments::active_environment(db)?,
+                        last: kv::get(db, Table::UiState, LAST_KEY)?.unwrap_or_default(),
+                        // A convenience list: an unreadable one starts empty rather than failing.
+                        recent: kv::get(db, Table::UiState, RECENT_KEY)
+                            .ok()
+                            .flatten()
+                            .unwrap_or_default(),
+                        // A preference too: unreadable means the defaults.
+                        appearance: kv::get(db, Table::UiState, APPEARANCE_KEY)
+                            .ok()
+                            .flatten()
+                            .unwrap_or_default(),
+                        layout: kv::get(db, Table::UiState, LAYOUT_KEY)?.unwrap_or(Value::Null),
+                        draft: kv::get(db, Table::UiState, DRAFT_KEY)?.flatten(),
+                        // A convenience: unreadable means the defaults.
+                        load_form: kv::get(db, Table::UiState, LOAD_KEY)
+                            .ok()
+                            .flatten()
+                            .unwrap_or_default(),
+                        folder: db.folder(),
+                        folder_error: db.folder_error(),
+                        upgrade_warning,
+                        globals_shared: environments::globals_shared(db),
+                    })
                 })
-            },
-            |result| Message::Started(result.map(Box::new).map_err(failure)),
-        );
+                .await;
+            Message::Started(result.map(Box::new).map_err(failure))
+        });
         Ok(app)
     }
 
@@ -2245,6 +2261,8 @@ impl ImposterApp {
                 Tone::Error,
                 STATUS_SECONDS * 4.0,
             );
+        } else if let Some(warning) = startup.upgrade_warning {
+            self.status_for(&warning, Tone::Warning, STATUS_SECONDS * 4.0);
         }
     }
 
@@ -2278,10 +2296,16 @@ impl ImposterApp {
                 Tone::Error,
                 STATUS_SECONDS * 4.0,
             ),
-            None => self.status(&format!(
-                "Collections from {}",
-                self.state.collections_folder.display()
-            )),
+            None => {
+                if let Some(warning) = switched.upgrade_warning {
+                    self.status_for(&warning, Tone::Warning, STATUS_SECONDS * 4.0);
+                } else {
+                    self.status(&format!(
+                        "Collections from {}",
+                        self.state.collections_folder.display()
+                    ));
+                }
+            }
         }
     }
 
@@ -2789,20 +2813,29 @@ impl ImposterApp {
                 });
             }
             Navigation::Close => self.variables_navigate(VarTransition::Close),
-            Navigation::SwitchFolder(folder) => self.task(
-                move |db| {
-                    files::switch(db, &folder)?;
-                    Ok(Switched {
-                        folder: db.folder(),
-                        folder_error: db.folder_error(),
-                        globals_shared: environments::globals_shared(db),
-                        collections: collections::collections(db)?,
-                        environments: environments::environments(db)?,
-                        active_environment: environments::active_environment(db)?,
-                    })
-                },
-                |result| Message::FolderSwitched(result.map(Box::new).map_err(failure)),
-            ),
+            Navigation::SwitchFolder(folder) => {
+                let db = self.db.clone();
+                self.bridge.spawn(move |_| async move {
+                    let result = async {
+                        db.call(move |db| files::switch(db, &folder)).await?;
+                        let upgrade_warning = upgrade_environment_files(&db).await;
+                        db.call(move |db| {
+                            Ok(Switched {
+                                folder: db.folder(),
+                                folder_error: db.folder_error(),
+                                upgrade_warning,
+                                globals_shared: environments::globals_shared(db),
+                                collections: collections::collections(db)?,
+                                environments: environments::environments(db)?,
+                                active_environment: environments::active_environment(db)?,
+                            })
+                        })
+                        .await
+                    }
+                    .await;
+                    Message::FolderSwitched(result.map(Box::new).map_err(failure))
+                });
+            }
             Navigation::Import {
                 preview,
                 remove_unsupported,
@@ -3485,6 +3518,7 @@ impl ImposterApp {
         id: Option<EnvironmentId>,
         name: String,
         color: Option<EnvColor>,
+        production: Option<bool>,
         share: bool,
     ) {
         let db = self.db.clone();
@@ -3499,6 +3533,10 @@ impl ImposterApp {
                         None => environments::create_environment(tx, &name, &Variables::new())?.id,
                     };
                     environments::set_environment_color(tx, id, color)?;
+                    // An edit to name or color preserves the flag in the current store snapshot.
+                    if let Some(production) = production {
+                        environments::set_environment_production(tx, id, production)?;
+                    }
                     if environments::environment(tx, id)?.is_some_and(|e| e.share_values != share) {
                         environments::set_share_values(tx, id, share)?;
                     }
@@ -4005,10 +4043,11 @@ impl ImposterApp {
                 id,
                 name,
                 color,
+                production,
                 share,
             } => {
                 self.state.dialog = None;
-                self.environment_named(id, name, color, share);
+                self.environment_named(id, name, color, production, share);
             }
             Outcome::Confirmed(purpose) => {
                 self.state.dialog = None;
@@ -4517,6 +4556,7 @@ impl ImposterApp {
                     id,
                     &self.environment_name(id),
                     color,
+                    environment.is_some_and(|e| e.production),
                     share,
                 ));
             }
@@ -5269,9 +5309,7 @@ impl ImposterApp {
             .state
             .active_environment
             .and_then(|id| self.state.environments.iter().find(|e| e.id == id));
-        if !confirmed
-            && let Some(environment) = environment.filter(|e| e.color == Some(EnvColor::Red))
-        {
+        if !confirmed && let Some(environment) = environment.filter(|e| e.production) {
             self.state.dialog = Some(Dialog::start_load(
                 &environment.name,
                 plan.requests(),
@@ -5412,10 +5450,8 @@ impl ImposterApp {
             EnvironmentChoice::Chosen(id) => id,
         };
         let environment = chosen.and_then(|id| self.state.environments.iter().find(|e| e.id == id));
-        // Red marks production: a whole run against it is worth a second look.
-        if !confirmed
-            && let Some(environment) = environment.filter(|e| e.color == Some(EnvColor::Red))
-        {
+        // A whole run against production is worth a second look.
+        if !confirmed && let Some(environment) = environment.filter(|e| e.production) {
             self.state.dialog = Some(Dialog::start_run(&environment.name, &target.label));
             return;
         }

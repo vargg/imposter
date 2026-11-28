@@ -40,6 +40,7 @@ pub struct EnvironmentRow {
     pub uid: String,
     pub name: String,
     pub color: Option<EnvColor>,
+    pub production: Option<bool>,
     pub share_values: bool,
     /// As in its file: the shared values, or names with empty values when not shared.
     pub variables: Variables,
@@ -80,6 +81,7 @@ impl Model {
                 uid: e.id,
                 name: e.name,
                 color: e.color,
+                production: e.production,
                 share_values: e.share_values,
                 variables: e.variables,
                 saved_values: e.saved_values,
@@ -141,6 +143,7 @@ impl Model {
                     id: e.uid.clone(),
                     name: e.name.clone(),
                     color: e.color,
+                    production: e.production,
                     share_values: e.share_values,
                     variables: e.variables.clone(),
                     saved_values: e.saved_values.clone(),

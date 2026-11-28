@@ -21,7 +21,7 @@ execution against a loopback API, and at most 2 KiB of each body in a result.
 | `--edit` | Update an existing request's method, URL, description or checks at the expected revision. Review the diff in git. Ignore the project's hidden `.imposter.lock` file in version control. |
 | `--env Dev` | Use this one environment. Omit it to use globals and collection variables. Pass an empty environment string to tools in that case. |
 | `--allow-origin http://127.0.0.1:8080` | Execute against that exact scheme, host and port. Repeat for each needed origin, including an OAuth token endpoint. For a DNS name use `https://api.example.test=192.0.2.10` with the IP you approve. |
-| `--allow-production Prod` | Permit a red environment when `--env Prod` is also configured. |
+| `--allow-production Prod` | Permit a production environment when `--env Prod` is also configured. |
 | `--max-body 2048` | Disclose redacted evidence and up to this many bytes per body, from 0 through 4096. Zero discloses evidence such as checks and headers with no body text. Omit the option to disclose only the outcome and counts. |
 | `--secret token=IMPOSTER_API_TOKEN` | Supply `{{secret:token}}` from the named process variable. Set the value in your environment or secret manager. |
 | `--input base=IMPOSTER_DEV_URL` | Supply an ordinary variable from the named process variable. |

@@ -30,6 +30,21 @@ pub fn switch(db: &crate::Tx<'_>, dir: &Path) -> Result<(), StoreError> {
     Ok(())
 }
 
+/// Materialize the legacy production setting when the desktop opens a folder. Old
+/// files still resolve the same way in readers which do not run this upgrade.
+pub fn upgrade_environment_production(db: &crate::Tx<'_>) -> Result<(), StoreError> {
+    let legacy = |e: &EnvironmentRow| e.production.is_none() && e.color == Some(EnvColor::Red);
+    if !db.read(|state| state.model.environments.iter().any(legacy)) {
+        return Ok(());
+    }
+    db.write_at_existing_paths(|state, _| {
+        for environment in state.model.environments.iter_mut().filter(|e| legacy(e)) {
+            environment.production = Some(true);
+        }
+        Ok(())
+    })
+}
+
 /// What a reload found changed on disk, by the ids the app knows them by.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Reloaded {
@@ -134,10 +149,10 @@ fn difference(old: &State, new: &State) -> Reloaded {
     new_environments.sort_by(|a, b| a.uid.cmp(&b.uid));
     changes.environments_changed = old_environments
         .iter()
-        .map(|e| (&e.uid, &e.name, e.color, e.share_values))
+        .map(|e| (&e.uid, &e.name, e.color, e.production, e.share_values))
         .ne(new_environments
             .iter()
-            .map(|e| (&e.uid, &e.name, e.color, e.share_values)));
+            .map(|e| (&e.uid, &e.name, e.color, e.production, e.share_values)));
     for environment in &new_environments {
         let before = old_environments.iter().find(|e| e.uid == environment.uid);
         if before.is_none_or(|b| b != environment) {
@@ -180,7 +195,7 @@ fn move_globals(db: &Connection, state: &mut State) -> Result<(), StoreError> {
                 variables,
                 saved_values: saved,
             });
-            state.write_changes(&before)?;
+            state.write_changes(&before, false)?;
         }
     }
     crate::kv::set(db, crate::kv::Table::Settings, key, &true)
@@ -243,7 +258,7 @@ fn move_tables(db: &Connection, root: &Path) -> Result<(), StoreError> {
             for (uid, kind, id) in &ids {
                 state.ids.record(db, *kind, uid, *id)?;
             }
-            state.write_changes(&empty)?;
+            state.write_changes(&empty, false)?;
         }
     }
     crate::kv::set(db, crate::kv::Table::Settings, MIGRATED_KEY, &true)
@@ -379,6 +394,7 @@ fn old_rows(db: &Connection) -> Result<(Model, OldIds), StoreError> {
             uid,
             name,
             color: color.as_deref().and_then(EnvColor::from_name),
+            production: None,
             share_values: true,
             variables: serde_json::from_str::<Variables>(&variables)?,
             saved_values: serde_json::from_str::<SavedValues>(&saved)?,

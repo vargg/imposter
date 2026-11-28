@@ -16,14 +16,14 @@ use imposter_ui::theme::env_color;
 use imposter_ui::vars::Scope;
 use support::{click, click_button, collection, request, settle, start_with};
 
-fn stored(app: &support::App) -> Vec<(String, Option<EnvColor>)> {
+fn stored(app: &support::App) -> Vec<(String, Option<EnvColor>, bool)> {
     app.harness
         .state()
         .store()
         .call_blocking(environments::environments)
         .unwrap()
         .into_iter()
-        .map(|e| (e.name, e.color))
+        .map(|e| (e.name, e.color, e.production))
         .collect()
 }
 
@@ -36,10 +36,12 @@ fn swatch(app: &support::App, label: &str) -> bool {
 }
 
 fn chosen(app: &support::App) -> Vec<&'static str> {
-    ["No color", "Red", "Yellow", "Green", "Blue", "Purple"]
-        .into_iter()
-        .filter(|label| swatch(app, label))
-        .collect()
+    [
+        "No color", "Red", "Yellow", "Green", "Blue", "Purple", "Teal", "Pink",
+    ]
+    .into_iter()
+    .filter(|label| swatch(app, label))
+    .collect()
 }
 
 /// The text of every painted run whose color is `color`.
@@ -81,6 +83,7 @@ fn with_environments(active: bool) -> support::App {
             .call_blocking(move |db| {
                 let prod = environments::create_environment(db, "Prod", &Variables::new())?;
                 environments::set_environment_color(db, prod.id, Some(EnvColor::Red))?;
+                environments::set_environment_production(db, prod.id, true)?;
                 environments::create_environment(db, "Dev", &Variables::new())?;
                 if active {
                     environments::set_active_environment(db, Some(prod.id))?;
@@ -97,48 +100,43 @@ fn with_environments(active: bool) -> support::App {
 }
 
 #[test]
-fn a_new_environment_named_for_production_is_offered_red_until_a_color_is_chosen() {
+fn production_names_offer_a_hint_and_color_is_independent() {
+    const HINT: &str = "Mark this environment if it targets production.";
     let mut app = start_with(|_| {});
+    app.harness.set_size(MIN_WINDOW.into());
     support::open_screen(&mut app.harness, "Variables");
     settle(&mut app.harness);
     click(&mut app.harness, "New environment");
     assert_eq!(chosen(&app), ["No color"]);
-
+    let marked = |app: &support::App| {
+        app.harness
+            .get_by_role_and_label(Role::CheckBox, "Production")
+            .accesskit_node()
+            .toggled()
+            == Some(Toggled::True)
+    };
     support::text_input(&app.harness, "Name").type_text("Prod");
     app.harness.run_steps(2);
-    assert_eq!(chosen(&app), ["Red"], "a production name suggests red");
-    let has_suggestion = |app: &support::App| {
-        app.harness.get_all_by_label("Help").any(|node| {
-            node.accesskit_node().description().as_deref()
-                == Some("Suggested for production environments")
-        })
-    };
-    assert!(
-        has_suggestion(&app),
-        "the suggested color has contextual help"
-    );
+    assert_eq!(chosen(&app), ["No color"]);
+    assert!(!marked(&app));
+    app.harness.get_by_label(HINT);
+
     support::text_input(&app.harness, "Name").type_text("ucts");
     app.harness.run_steps(2);
-    assert_eq!(
-        chosen(&app),
-        ["No color"],
-        "the suggestion follows the name"
-    );
+    assert!(app.harness.query_by_label(HINT).is_none());
     support::text_input(&app.harness, "Name").type_text(" live");
     app.harness.run_steps(2);
-    assert_eq!(chosen(&app), ["Red"]);
-
-    click(&mut app.harness, "Blue");
-    support::text_input(&app.harness, "Name").type_text(" eu");
-    app.harness.run_steps(2);
-    assert_eq!(chosen(&app), ["Blue"], "a chosen color stays while typing");
-    assert!(!has_suggestion(&app), "a chosen color has no suggestion");
+    app.harness.get_by_label(HINT);
+    click(&mut app.harness, "Teal");
+    assert!(!marked(&app));
+    click(&mut app.harness, "Production");
+    assert!(marked(&app));
+    assert_eq!(chosen(&app), ["Teal"]);
     click_button(&mut app.harness, "Create");
     settle(&mut app.harness);
-
     assert_eq!(
         stored(&app),
-        [("Products live eu".to_owned(), Some(EnvColor::Blue))]
+        [("Products live".to_owned(), Some(EnvColor::Teal), true)]
     );
 }
 
@@ -150,7 +148,7 @@ fn renaming_shows_the_color_and_can_clear_it() {
     assert_eq!(app.harness.state().state.variables.scope, Scope::Global);
     support::open_environment_menu(&mut app.harness, "Prod");
     assert_eq!(app.harness.state().state.variables.scope, Scope::Global);
-    click(&mut app.harness, "Edit name and color…");
+    click(&mut app.harness, "Edit environment…");
     assert_eq!(chosen(&app), ["Red"]);
     support::text_input(&app.harness, "Name").type_text("uction");
     app.harness.run_steps(2);
@@ -165,7 +163,40 @@ fn renaming_shows_the_color_and_can_clear_it() {
 
     assert_eq!(
         stored(&app),
-        [("Dev".to_owned(), None), ("Production".to_owned(), None)]
+        [
+            ("Dev".to_owned(), None, false),
+            ("Production".to_owned(), None, true)
+        ]
+    );
+}
+
+#[test]
+fn editing_a_color_keeps_a_production_mark_added_while_the_dialog_was_open() {
+    let mut app = with_environments(false);
+    support::open_screen(&mut app.harness, "Variables");
+    settle(&mut app.harness);
+    support::open_environment_menu(&mut app.harness, "Dev");
+    click(&mut app.harness, "Edit environment…");
+    let dev = app
+        .harness
+        .state()
+        .state
+        .environments
+        .iter()
+        .find(|e| e.name == "Dev")
+        .unwrap()
+        .id;
+    app.harness
+        .state()
+        .store()
+        .call_blocking(move |db| environments::set_environment_production(db, dev, true))
+        .unwrap();
+    click(&mut app.harness, "Pink");
+    click_button(&mut app.harness, "Save");
+    settle(&mut app.harness);
+    assert_eq!(
+        stored(&app)[0],
+        ("Dev".to_owned(), Some(EnvColor::Pink), true)
     );
 }
 
@@ -179,11 +210,7 @@ fn a_focused_environment_can_open_its_menu_with_the_keyboard() {
     app.harness
         .key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F10);
     app.harness.run_steps(2);
-    assert!(
-        app.harness
-            .get_by_label("Edit name and color…")
-            .is_focused()
-    );
+    assert!(app.harness.get_by_label("Edit environment…").is_focused());
     assert_eq!(app.harness.state().state.variables.scope, Scope::Global);
 }
 
@@ -209,7 +236,7 @@ fn hovering_an_environment_reveals_its_menu_without_selecting_the_scope() {
     app.harness.run_steps(2);
     assert!(painted(&app));
     click_button(&mut app.harness, label);
-    app.harness.get_by_label("Edit name and color…");
+    app.harness.get_by_label("Edit environment…");
     app.harness.get_by_label("Delete environment…");
     assert_eq!(app.harness.state().state.variables.scope, Scope::Global);
 }
@@ -263,7 +290,16 @@ fn a_colored_environment_fills_the_picker_and_send_hints_name_the_environment() 
     let tint = red.gamma_multiply(imposter_ui::widgets::PILL_TINT);
     // The picker: its name and dot in the color on its tint, with no stripe on its edge.
     assert_eq!(painted_in(&app, red), ["● Prod"]);
-    let picker = app.harness.get_by_label("Environment").rect();
+    let node = app.harness.get_by_label("Environment");
+    assert_eq!(
+        node.accesskit_node().description().as_deref(),
+        Some("Production")
+    );
+    let picker = node.rect();
+    assert!(app.harness.output().shapes.iter().any(|clipped| {
+        matches!(&clipped.shape, egui::Shape::Text(text)
+            if picker.contains(text.pos) && text.galley.job.text.starts_with("PROD "))
+    }));
     assert!(
         filled(&app, tint)
             .iter()
@@ -327,8 +363,10 @@ fn a_long_colored_environment_name_keeps_send_and_the_url_in_place() {
             .call_blocking(move |db| {
                 let prod = environments::create_environment(db, "Prod", &Variables::new())?;
                 environments::set_environment_color(db, prod.id, Some(EnvColor::Red))?;
+                environments::set_environment_production(db, prod.id, true)?;
                 let long = environments::create_environment(db, name, &Variables::new())?;
                 environments::set_environment_color(db, long.id, Some(EnvColor::Red))?;
+                environments::set_environment_production(db, long.id, true)?;
                 environments::set_active_environment(db, Some(prod.id))
             })
             .unwrap();
@@ -375,7 +413,7 @@ fn a_long_colored_environment_name_keeps_send_and_the_url_in_place() {
     let row = app.harness.get_by_label(&label);
     assert!(app.harness.output().shapes.iter().any(|clipped| {
         matches!(&clipped.shape, egui::Shape::Text(text)
-            if row.rect().contains(text.pos) && text.galley.job.text == name && text.galley.elided)
+            if row.rect().contains(text.pos) && text.galley.job.text == format!("PROD {name}") && text.galley.elided)
     }));
     row.hover();
     app.harness.run_steps(12);
@@ -398,13 +436,13 @@ fn the_picker_and_the_palette_mark_colored_environments() {
         .shapes
         .iter()
         .filter_map(|clipped| match &clipped.shape {
-            egui::Shape::Text(text) if text.galley.job.text.starts_with("● ") => {
+            egui::Shape::Text(text) if text.galley.job.text.contains("● ") => {
                 Some(text.galley.job.text.clone())
             }
             _ => None,
         })
         .collect();
-    for option in ["● Global (no environment)", "● Dev", "● Prod"] {
+    for option in ["● Global (no environment)", "● Dev", "PROD ● Prod"] {
         assert!(options.iter().any(|o| o == option), "{option}: {options:?}");
     }
     app.harness.key_press(egui::Key::Escape);

@@ -582,7 +582,7 @@ fn an_edit_during_the_run_does_not_change_it() {
     assert_eq!(ran.result().outcome, RunOutcome::Passed, "{}", ran.stdout);
 }
 
-/// A profile with "Shop API / Users / List users", a Dev and a red Prod environment, and
+/// A profile with "Shop API / Users / List users", a Dev and a blue production environment, and
 /// Dev active in the app.
 fn saved_profile(dir: &Path, base: &str) {
     use imposter_app::core::model::{EnvColor, RequestTemplate, Variables};
@@ -599,9 +599,11 @@ fn saved_profile(dir: &Path, base: &str) {
             };
             environments::set_globals(db, &vars(&[("base", &base), ("scope", "global")]))?;
             let dev = environments::create_environment(db, "Dev", &vars(&[("scope", "dev")]))?;
+            environments::set_environment_color(db, dev.id, Some(EnvColor::Red))?;
             environments::set_active_environment(db, Some(dev.id))?;
             let prod = environments::create_environment(db, "Prod", &Variables::new())?;
-            environments::set_environment_color(db, prod.id, Some(EnvColor::Red))?;
+            environments::set_environment_color(db, prod.id, Some(EnvColor::Blue))?;
+            environments::set_environment_production(db, prod.id, true)?;
             let shop = collections::create_collection(db, "Shop API", "", &Variables::new())?;
             let users = collections::create_folder(db, shop.id, None, "Users", "", 0)?;
             let template: RequestTemplate = serde_json::from_value(json!({

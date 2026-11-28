@@ -223,7 +223,7 @@ impl State {
     /// would render it: only those that differ (or moved) are written, at their new path,
     /// and the old file goes; files of removed ids go too. Every touched file must still
     /// be on disk as it was read or written, else nothing is written.
-    pub fn write_changes(&mut self, before: &Self) -> Result<(), StoreError> {
+    pub fn write_changes(&mut self, before: &Self, keep_paths: bool) -> Result<(), StoreError> {
         if let Some(error) = &self.error {
             return Err(StoreError::Files(format!(
                 "The collections folder could not be read, so nothing is written to it: {error}"
@@ -231,7 +231,14 @@ impl State {
         }
         let old = format::render_owned(&before.model.to_project());
         let new = format::render_owned(&self.model.to_project());
-        let target = kept_directories(&old, &new, &before.paths);
+        let canonical_target = kept_directories(&old, &new, &before.paths);
+        let target = |uid, path| {
+            if keep_paths && let Some(existing) = before.paths.get(uid) {
+                existing.clone()
+            } else {
+                canonical_target(path)
+            }
+        };
         let mut paths = before.paths.clone();
         let mut writes: Vec<(String, Vec<u8>)> = Vec::new();
         let mut removals: Vec<String> = Vec::new();
@@ -239,7 +246,7 @@ impl State {
             if old.get(uid) == Some(&(path.clone(), bytes.clone())) {
                 continue;
             }
-            let path = target(path);
+            let path = target(uid, path);
             if let Some(current) = before.paths.get(uid)
                 && *current != path
             {
@@ -258,7 +265,9 @@ impl State {
         for (path, _) in &writes {
             let owner = paths.iter().find(|(_, p)| *p == path).map(|(uid, _)| uid);
             if let Some(owner) = owner
-                && new.get(owner).is_none_or(|(p, _)| target(p) != *path)
+                && new
+                    .get(owner)
+                    .is_none_or(|(p, _)| target(owner, p) != *path)
             {
                 return Err(StoreError::Files(format!(
                     "{path} belongs to another item; rename one of them"
@@ -270,7 +279,7 @@ impl State {
             .then(|| lock_project(&self.root))
             .transpose()
             .map_err(|error| {
-                StoreError::Files(format!("Cannot lock the collections folder: {error}"))
+                StoreError::Files(format!("Cannot lock {}: {error}", self.root.display()))
             })?;
         for path in writes.iter().map(|(p, _)| p).chain(&removals) {
             let on_disk = std::fs::read(self.root.join(path)).ok();

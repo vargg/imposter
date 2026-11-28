@@ -7,7 +7,7 @@ mod support;
 use std::time::Duration;
 
 use egui_kittest::kittest::{NodeT, Queryable};
-use imposter_app::core::model::{EnvColor, Variables};
+use imposter_app::core::model::Variables;
 use imposter_app::store::environments;
 use imposter_testkit::{LoadReply, LoadServer};
 use imposter_ui::app::Screen;
@@ -39,7 +39,7 @@ fn fixture(delay: Duration, red: bool) -> Fixture {
             store
                 .call_blocking(|db| {
                     let prod = environments::create_environment(db, "Prod", &Variables::new())?;
-                    environments::set_environment_color(db, prod.id, Some(EnvColor::Red))?;
+                    environments::set_environment_production(db, prod.id, true)?;
                     environments::set_active_environment(db, Some(prod.id))
                 })
                 .unwrap();
@@ -426,7 +426,7 @@ fn both_running_tools_remain_reachable_with_unsaved_mocks_and_a_long_result() {
 }
 
 #[test]
-fn a_red_environment_asks_before_starting() {
+fn an_uncolored_production_environment_asks_before_starting() {
     let mut f = fixture(Duration::ZERO, true);
     click(&mut f.app.harness, "GET Ping");
     settle(&mut f.app.harness);

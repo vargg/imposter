@@ -877,7 +877,7 @@ Part of the [Imposter agent manual](../../AGENTS.md). Decisions governing egui/e
   independently of the active execution environment. The icon slot holds a Globe,
   Folder or environment color dot. Uncolored environments keep the slot empty, and a
   check marks the active environment. The Environments heading has a Plus button.
-  A row's hover menu, right-click or Shift+F10 opens "Edit name and color…" and
+  A row's hover menu, right-click or Shift+F10 opens "Edit environment…" and
   "Delete environment…". The Variables guard covers scope changes, reloads, environment
   management, "Open definition" and closing. With autosave on, leaving the screen or
   switching scope saves pending edits before continuing. Invalid rows and failed writes
@@ -999,7 +999,7 @@ Part of the [Imposter agent manual](../../AGENTS.md). Decisions governing egui/e
   - **Configuration:** Run shares Load's adjacent panes at wide sizes and stacks the
     environment and "Keep going after a failure" above results at narrow sizes. The active
     environment is the default, and the user can choose another. The toolbar's Run action
-    asks first with a red environment ("Run against Prod?"), as Load does. The person at
+    asks first with a production environment ("Run against Prod?"), as Load does. The person at
     the screen decides whether to proceed.
   - **Captured values stay in the run**, never written back (user's choice), as on the
     command line. Each request sent is recorded in History as the app's (`Via::App`).

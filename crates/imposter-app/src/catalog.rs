@@ -464,6 +464,8 @@ pub struct Scope {
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<EnvColor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub production: Option<bool>,
     pub variables: Vec<String>,
     /// Its secrets' names (`{{secret:name}}`), never their values; a file has none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -495,6 +497,7 @@ pub fn environments_file(document: &NativeDocument) -> Environments {
             .map(|e| Scope {
                 name: e.name.as_str().to_owned(),
                 color: e.color,
+                production: Some(e.is_production()),
                 variables: names(&e.variables),
                 secrets: Vec::new(),
             })
@@ -504,6 +507,7 @@ pub fn environments_file(document: &NativeDocument) -> Environments {
         collections: vec![Scope {
             name: document.collection.name.as_str().to_owned(),
             color: None,
+            production: None,
             variables: names(&document.collection.variables),
             secrets: Vec::new(),
         }],
@@ -529,6 +533,7 @@ pub async fn environments_profile(store: &StoreHandle) -> Result<Environments, S
                         secrets: secrets_of(SecretScope::Environment(e.id)),
                         name: e.name,
                         color: e.color,
+                        production: Some(e.production),
                         variables: names(&e.variables),
                     })
                     .collect(),
@@ -539,6 +544,7 @@ pub async fn environments_profile(store: &StoreHandle) -> Result<Environments, S
                     .map(|c| Scope {
                         name: c.name,
                         color: None,
+                        production: None,
                         variables: names(&c.variables),
                         secrets: Vec::new(),
                     })

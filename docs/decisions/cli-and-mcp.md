@@ -50,8 +50,8 @@ Part of the [Imposter agent manual](../../AGENTS.md). Decisions governing the CL
     item only switched screens would add a click and cost the URL width. A run sends what
     Send would send now when the request is open, edits included, else the stored one.
     Target and plan come first so Start and Stop never move; why a plan cannot run is
-    written beside Start. With a red environment active, Start asks first ("Load test
-    Prod?"), since red marks production. The status bar opens its screen while a run goes on, and the
+    written beside Start. With a production environment active, Start asks first ("Load test
+    Prod?"). The status bar opens its screen while a run goes on, and the
     last ten runs of the session are kept in memory, nothing stored but the plan's values.
     Plan fields are spoken with their unit ("Time limit in seconds"); "Requests" alone was
     also the header's tab.
@@ -80,7 +80,7 @@ Part of the [Imposter agent manual](../../AGENTS.md). Decisions governing the CL
   - **The profile run** (`profile::select`) reads the request, settings, variables and
     scripts in one database command, like Send, with the environment named by `--env` and
     none otherwise, never the app's active one (user's choice: an agent's run must not
-    depend on what the app shows). A red environment is refused unless Settings → Command
+    depend on what the app shows). A production environment is refused unless Settings → Command
     line → "Allow production environments" is on (`AppSettings::allow_production_from_cli`,
     off by default): a flag on the command line would be one an agent can add (user's
     choice). It records the run in History as the command line's (`Via::CommandLine`). It
@@ -164,7 +164,7 @@ Part of the [Imposter agent manual](../../AGENTS.md). Decisions governing the CL
   sidebar's language (`imposter_app::filter`, moved out of the UI for this); its own parser
   takes `-word` as a negation, not a flag. `show` gives one request as stored and every
   `{{variable}}` it uses (`variables::used`) with the scope that defines it for `--env`
-  (`generated`, `undefined`), names only. `envs` gives environments with their colour,
+  (`generated`, `undefined`), names only. `envs` gives environments with their color and production status,
   globals and collections, by variable name. Values never appear (user's choice:
   placeholders, not values), and a stored credential (Basic and Digest passwords, Bearer
   tokens, API key values, OAuth client secrets, the key password, `Authorization`, `Proxy-Authorization` and `Cookie` headers,
@@ -229,7 +229,7 @@ Part of the [Imposter agent manual](../../AGENTS.md). Decisions governing the CL
 
 - **MCP authority lives in the stdio subprocess configuration.** The experiment uses
   one explicitly named collections folder and environment. Inspection, editing, execution
-  and evidence disclosure are separate grants, and red environments need a named
+  and evidence disclosure are separate grants, and production environments need a named
   production opt-in. The host selects by stable file ID and revision. It can supply
   neither inputs nor paths to file operations. Why: project files and tool arguments are
   editable by the agent, and the initial spike let an input name a local file. Stdio

@@ -74,6 +74,7 @@ pub struct Item {
     pub hint: Option<egui::KeyboardShortcut>,
     /// An environment's color, drawn as a dot before the label.
     pub color: Option<EnvColor>,
+    pub production: bool,
     pub action: Action,
 }
 
@@ -280,6 +281,7 @@ impl Palette {
                 method: None,
                 hint: None,
                 color: None,
+                production: false,
             }
         })
     }
@@ -392,6 +394,9 @@ fn row_text(
         );
         gap = METHOD_GAP;
     }
+    if item.production {
+        crate::widgets::production_badge(&mut text, body);
+    }
     if let Some(color) = item.color {
         text.append(
             "● ",
@@ -458,6 +463,7 @@ fn row(ui: &mut Ui, item: &Item, query: &str, selected: bool) -> egui::Response 
         None => item.label.clone(),
     };
     name(&response, &label);
+    crate::widgets::describe_production(&response, item.production);
     response
 }
 
@@ -471,6 +477,7 @@ fn request_item(request: &IndexedRequest) -> Item {
         method: Some(request.method.clone()),
         hint: None,
         color: None,
+        production: false,
         action: Action::OpenIn {
             collection: request.collection_id,
             request: request.id,
@@ -539,6 +546,7 @@ fn fixed_items(state: &State) -> Vec<Item> {
             method: None,
             hint: shortcut.copied(),
             color: None,
+            production: false,
             action,
         });
     };
@@ -663,21 +671,24 @@ fn fixed_items(state: &State) -> Vec<Item> {
         Some(&shortcuts::SHORTCUTS),
         Action::Prompt(Dialog::Shortcuts),
     );
-    let mut environment = |label: String, color: Option<EnvColor>, action: Action| {
-        items.push(Item {
-            group: Group::Environments,
-            label,
-            method: None,
-            hint: None,
-            color,
-            action,
-        });
-    };
+    let mut environment =
+        |label: String, color: Option<EnvColor>, production: bool, action: Action| {
+            items.push(Item {
+                group: Group::Environments,
+                label,
+                method: None,
+                hint: None,
+                color,
+                production,
+                action,
+            });
+        };
     if state.active_environment.is_some() {
         environment(
             // The group's heading says these are environments.
             "Global (no environment)".to_owned(),
             None,
+            false,
             Action::SetEnvironment(None),
         );
     }
@@ -686,6 +697,7 @@ fn fixed_items(state: &State) -> Vec<Item> {
             environment(
                 env.name.clone(),
                 env.color,
+                env.production,
                 Action::SetEnvironment(Some(env.id)),
             );
         }
@@ -878,6 +890,7 @@ mod tests {
                 method: None,
                 hint: None,
                 color: None,
+                production: false,
                 action: Action::Screen(Screen::History),
             }],
             recent: vec![RequestId(3)],
@@ -969,6 +982,7 @@ mod tests {
             method: None,
             hint: None,
             color: None,
+            production: false,
             action: Action::ToggleLayout,
         });
         searched.query = "stats".into();

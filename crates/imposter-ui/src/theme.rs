@@ -47,6 +47,8 @@ pub struct EnvColors {
     pub green: Color32,
     pub blue: Color32,
     pub purple: Color32,
+    pub teal: Color32,
+    pub pink: Color32,
 }
 
 /// Highlighting colors, readable on `input`.
@@ -92,6 +94,8 @@ pub const DARK: Palette = Palette {
         green: Color32::from_rgb(0x5f, 0xd0, 0x8a),
         blue: Color32::from_rgb(0x6c, 0xb6, 0xff),
         purple: Color32::from_rgb(0xc4, 0x9b, 0xff),
+        teal: Color32::from_rgb(0x4e, 0xcd, 0xbe),
+        pink: Color32::from_rgb(0xf4, 0x8a, 0xb8),
     },
 };
 
@@ -131,6 +135,8 @@ pub const LIGHT: Palette = Palette {
         green: Color32::from_rgb(0x15, 0x70, 0x2f),
         blue: Color32::from_rgb(0x0b, 0x57, 0xa4),
         purple: Color32::from_rgb(0x6f, 0x3f, 0xb5),
+        teal: Color32::from_rgb(0x00, 0x65, 0x63),
+        pink: Color32::from_rgb(0x9b, 0x1f, 0x62),
     },
 };
 
@@ -259,6 +265,8 @@ pub fn env_color(color: EnvColor) -> Color32 {
         EnvColor::Green => shades.green,
         EnvColor::Blue => shades.blue,
         EnvColor::Purple => shades.purple,
+        EnvColor::Teal => shades.teal,
+        EnvColor::Pink => shades.pink,
     }
 }
 

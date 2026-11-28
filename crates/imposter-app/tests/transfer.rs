@@ -675,15 +675,17 @@ async fn a_saved_body_is_written_whole_or_not_at_all() {
 }
 
 #[tokio::test]
-async fn environment_colors_travel_with_exports() {
+async fn environment_colors_and_production_flags_travel_with_exports() {
     use imposter_core::model::EnvColor;
     let (dir, store) = open();
     let (api, prod, dev) = store
         .call(|db| {
             let api = collections::create_collection(db, "API", "", &vars(&[]))?;
             let prod = environments::create_environment(db, "Prod", &vars(&[]))?;
-            environments::set_environment_color(db, prod.id, Some(EnvColor::Red))?;
+            environments::set_environment_color(db, prod.id, Some(EnvColor::Pink))?;
+            environments::set_environment_production(db, prod.id, true)?;
             let dev = environments::create_environment(db, "Dev", &vars(&[]))?;
+            environments::set_environment_color(db, dev.id, Some(EnvColor::Red))?;
             Ok((api.id, prod.id, dev.id))
         })
         .await
@@ -709,13 +711,13 @@ async fn environment_colors_travel_with_exports() {
         .await
         .unwrap()
         .into_iter()
-        .map(|e| (e.name, e.color))
+        .map(|e| (e.name, e.color, e.production))
         .collect::<Vec<_>>();
     assert_eq!(
         colors,
         [
-            ("Dev".to_owned(), None),
-            ("Prod".to_owned(), Some(EnvColor::Red))
+            ("Dev".to_owned(), Some(EnvColor::Red), false),
+            ("Prod".to_owned(), Some(EnvColor::Pink), true)
         ]
     );
 }

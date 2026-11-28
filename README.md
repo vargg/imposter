@@ -70,10 +70,11 @@ figures. See the [machine, method and all samples](docs/validation.md#packaged-0
   trailing row to add a variable or secret. The active environment has a check and
   overrides collection values, which override globals.
 - Use the Plus beside **Environments** to create one. Right-click or press Shift+F10 on
-  an environment to edit its name and color or delete it.
-- Give an environment a color (a new one named "prod", "production" or "live" is offered
-  red). The header's environment picker shows the active environment and uses its color.
-  Hover over **Send** for the full name of the active environment.
+  an environment to edit or delete it.
+- Choose from seven colors, including Teal and Pink. Mark an environment **Production**
+  to show **PROD** in the picker and protect production runs. New names containing
+  "prod", "production", or "live" show a hint. Hover over **Send** for the full name of the
+  active environment.
 - Placeholders are highlighted: defined names in orange, unknown ones in red. Typing `{{`
   suggests names. Clicking a placeholder, or pressing Alt+Enter, shows where its value comes
   from. Values from password fields stay masked until revealed.
@@ -193,7 +194,7 @@ figures. See the [machine, method and all samples](docs/validation.md#packaged-0
   after it; your variables do not change.
 - **What to run** searches every collection and folder.
 - The environment defaults to the active one. Choose another beside **Keep going after a
-  failure**. With a red environment, **Run** asks first. The run stops at the first request
+  failure**. With a production environment, **Run** asks first. The run stops at the first request
   that does not pass and skips the rest unless **Keep going after a failure** is on.
 - Each request shows its outcome as it ends; select one to see its response, checks and the
   request as sent. The summary uses the command line's rule: a run passes when no request
@@ -212,7 +213,7 @@ figures. See the [machine, method and all samples](docs/validation.md#packaged-0
 - The request's scripts run for every request, so signed APIs can be load-tested; the
   after-response script's tests count with the checks. Script time is not counted as
   response time, and the first script error is shown on the result.
-- Runs stay out of History and never set variables, from captures or scripts. With a red
+- Runs stay out of History and never set variables, from captures or scripts. With a production
   environment active, Start asks first.
 - This is a **closed-loop, single-request probe**: each worker waits for its response before
   sending again. A slow server therefore receives fewer requests, which can understate tail
@@ -265,10 +266,12 @@ response.send_json(#{ calls: state.calls, item: request.json().item });
 
 **Import and export**
 - Native `.imposter.json` (`"format": "imposter"`) carries request checks, captures, saved
-  variable values and environment colors. Exports use **version 4** when a capture stores
-  a secret, **version 3** when a request, folder or collection has scripts, and
-  **version 2** otherwise. Script-free exports remain readable by Imposter 0.4. Secret
-  values are never exported; `{{secret:name}}` references are.
+  variable values, environment colors and production status. Exports use the lowest
+  version that can represent the collection. **Version 6** adds explicit production
+  status, Teal and Pink. **Version 5** adds API-key and OAuth 2.0 auth, cookie-jar
+  settings and event stream limits. **Version 4** adds captures stored as secrets, and
+  **version 3** adds scripts. Exports without these features use **version 2**.
+  Exports carry `{{secret:name}}` references and omit secret values.
 - Postman Collection v2.1 import and export, validated against the official schema, with
   environment and globals files. Anything Postman features Imposter cannot represent is listed
   before import; changes to how a request runs need explicit consent. Postman JavaScript
@@ -290,6 +293,9 @@ response.send_json(#{ calls: state.calls, item: request.json().item });
   set in **Settings → Collections**. Point it at a folder in your repository and your
   team reviews request and check edits as small diffs, and CI runs them with
   `imposter run … --project DIR`.
+- The desktop upgrades legacy red environment files to `production: true` when it
+  opens a collections folder. Upgrade Imposter on machines that read the shared files
+  before using the new field or colors.
 - Values an environment shares are in its file, and shared globals in `globals.yaml`; turn
   off **Share values** (the environment's dialog, or ⋯ on the Global page) to keep them on
   this computer. Captures never change a file. Secrets never leave this
@@ -433,7 +439,7 @@ imposter send "Shop API / Users / Create user" --env Dev --secret token=API_TOKE
 |---|---|
 | `imposter list [FILTER] [--project DIR] [--file FILE] [--text]` | List saved requests with their method, URL, checks and scripts. FILTER is the sidebar's filter language (users, method:POST, -old). |
 | `imposter show <REQUEST> [--env NAME] [--project DIR] [--file FILE] [--max-body BYTES] [--text]` | Show a request as stored, with the variables it uses and where each is defined for --env. Placeholders only, never values. |
-| `imposter envs [--project DIR] [--file FILE] [--text]` | List environments (red is production), globals and collections with their variable names, never values. |
+| `imposter envs [--project DIR] [--file FILE] [--text]` | List environments with production status, globals and collections with their variable names, never values. |
 | `imposter send <REQUEST> [OPTIONS]` | Run a saved request as Send does and print its checked, redacted result. Kept in History as the command line's. |
 | `imposter run <TARGET> [OPTIONS]` | Run every request of a collection, a folder or one request in order, carrying captured values forward; stops at the first that does not pass. |
 | `imposter skill` | Print instructions for a coding agent. |
@@ -448,7 +454,7 @@ shown as stored.
 The request is named by its breadcrumb, collection first, as the app shows it above the
 request bar (spaces around `/` are optional; write a `/` inside a name as `\/`). A wrong path
 lists every saved request. Only the environment named with `--env` applies, never the one
-the app has active, and an environment marked red (production) is refused unless you turn
+the app has active, and an environment marked Production is refused unless you turn
 on Settings → Command line → **Allow production environments** in the app. The run is kept
 in History, marked **CLI** (find them with `via:cli`); values its captures and scripts set
 stay in the run and change none of your variables. It works while the app is open.

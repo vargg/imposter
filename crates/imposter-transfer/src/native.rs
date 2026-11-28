@@ -9,7 +9,8 @@ use std::io::{Read as _, Write as _};
 use std::path::Path;
 
 use imposter_core::model::{
-    AuthKind, EnvColor, RequestTemplate, SavedValues, Scripts, Variables, is_method_token,
+    AuthKind, EnvColor, RequestTemplate, SavedValues, Scripts, Variables,
+    environment_is_production, is_method_token,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -46,14 +47,14 @@ pub enum Format {
     Imposter,
 }
 
-/// Versions 2, 3 (scripts), 4 (captures stored as secrets) and 5 (API-key auth); anything
-/// else is rejected rather than guessed at.
+/// Supported native document versions. Versions outside this range are rejected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Version {
     V2,
     V3,
     V4,
     V5,
+    V6,
 }
 
 impl Serialize for Version {
@@ -63,6 +64,7 @@ impl Serialize for Version {
             Self::V3 => 3,
             Self::V4 => 4,
             Self::V5 => 5,
+            Self::V6 => 6,
         })
     }
 }
@@ -74,6 +76,7 @@ impl<'de> Deserialize<'de> for Version {
             3 => Ok(Self::V3),
             4 => Ok(Self::V4),
             5 => Ok(Self::V5),
+            6 => Ok(Self::V6),
             other => Err(serde::de::Error::custom(format!(
                 "unsupported version {other}"
             ))),
@@ -130,6 +133,19 @@ pub struct TransferEnvironment {
     /// Version 2: the color the environment is shown in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<EnvColor>,
+    /// Version 6: production status independent of display color.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub production: Option<bool>,
+}
+
+impl TransferEnvironment {
+    pub fn is_production(&self) -> bool {
+        environment_is_production(self.color, self.production)
+    }
+
+    fn needs_version_6(&self) -> bool {
+        self.production.is_some() || matches!(self.color, Some(EnvColor::Teal | EnvColor::Pink))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -159,12 +175,15 @@ impl NativeDocument {
         }
     }
 
-    /// Version 5 when a request uses API-key or OAuth 2.0 auth or sets the cookie jar, else 4 when a capture is stored as a
-    /// secret, else 3 when something has scripts, else 2: the lowest that holds the
-    /// document, so older Imposter versions read what they can. For new Imposter documents
-    /// only.
+    /// Choose the lowest version that holds a newly created document.
     pub fn fit_version(&mut self) {
-        self.version = if self.version_5().is_some() {
+        self.version = if self
+            .environments
+            .iter()
+            .any(TransferEnvironment::needs_version_6)
+        {
+            Version::V6
+        } else if self.version_5().is_some() {
             Version::V5
         } else if self.secret_capture().is_some() {
             Version::V4
@@ -280,6 +299,10 @@ pub enum NativeError {
     SecretCaptureNeedsVersion4 { owner: String },
     #[error("{owner}: {what} needs format version 5")]
     NeedsVersion5 { owner: String, what: &'static str },
+    #[error(
+        "Environment {name:?}: the production setting and the Teal and Pink colors need format version 6"
+    )]
+    EnvironmentNeedsVersion6 { name: String },
     #[error("Request {request:?}: {source}")]
     Body {
         request: String,
@@ -326,6 +349,13 @@ fn checked(document: NativeDocument) -> Result<NativeDocument, NativeError> {
         && let Some((owner, what)) = document.version_5()
     {
         return Err(NativeError::NeedsVersion5 { owner, what });
+    }
+    if document.version < Version::V6
+        && let Some(environment) = document.environments.iter().find(|e| e.needs_version_6())
+    {
+        return Err(NativeError::EnvironmentNeedsVersion6 {
+            name: environment.name.as_str().to_owned(),
+        });
     }
     validate_templates(&document)?;
     Ok(document)

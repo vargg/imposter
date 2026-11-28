@@ -1404,15 +1404,16 @@ fn environment_picker(state: &mut State, ui: &mut Ui) {
     // A colored environment fills the picker with its tint, its name semibold in its color
     // after a dot: the target of every send, readable at a glance and not by hue alone.
     let selected = active_environment(state).map_or_else(
-        || widgets::env_text(GLOBAL, None, font.clone(), text),
+        || widgets::env_text(GLOBAL, None, false, font.clone(), text),
         |e| match e.color {
             Some(color) => widgets::env_text(
                 &e.name,
                 Some(color),
+                e.production,
                 crate::theme::semibold(font.size),
                 crate::theme::env_color(color),
             ),
-            None => widgets::env_text(&e.name, None, font.clone(), text),
+            None => widgets::env_text(&e.name, None, e.production, font.clone(), text),
         },
     );
     let combo = ui
@@ -1434,7 +1435,7 @@ fn environment_picker(state: &mut State, ui: &mut Ui) {
                     let global = widgets::option(
                         ui,
                         active.is_none(),
-                        widgets::env_option_text(GLOBAL, None, font.clone(), text),
+                        widgets::env_option_text(GLOBAL, None, false, font.clone(), text),
                     );
                     name(&global, GLOBAL);
                     if global.clicked() {
@@ -1444,11 +1445,13 @@ fn environment_picker(state: &mut State, ui: &mut Ui) {
                         let label = widgets::env_option_text(
                             &environment.name,
                             environment.color,
+                            environment.production,
                             font.clone(),
                             text,
                         );
                         let option = widgets::option(ui, active == Some(environment.id), label);
                         name(&option, &environment.name);
+                        widgets::describe_production(&option, environment.production);
                         if option.clicked() {
                             state
                                 .actions
@@ -1463,6 +1466,10 @@ fn environment_picker(state: &mut State, ui: &mut Ui) {
         })
         .inner;
     name(&combo.response, "Environment");
+    widgets::describe_production(
+        &combo.response,
+        active_environment(state).is_some_and(|e| e.production),
+    );
     let hint = active_environment(state).map_or_else(
         || {
             "Global uses global and collection variables without an environment override."

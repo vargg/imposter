@@ -1,10 +1,10 @@
 //! Running a request saved in the personal profile from outside the app: the command line
 //! names it by its breadcrumb (`Shop API / Users / Create user`) and gets the same inputs
 //! Send would read, with three differences the user chose. The environment is the one named,
-//! never the app's active one; a red (production) environment needs the app's
+//! never the app's active one; a production environment needs the app's
 //! `allow_production_from_cli` setting; and captures and script variables stay in the run.
 
-use imposter_core::model::{EnvColor, Variables};
+use imposter_core::model::Variables;
 use imposter_store::{StoreError, StoreHandle, collections, environments, kv};
 
 use crate::document::{DocumentError, RequestPath, Selected};
@@ -25,7 +25,7 @@ pub enum ProfileError {
     #[error(transparent)]
     Path(#[from] DocumentError),
     #[error(
-        "{name} is a production (red) environment. To use it from the command line, turn on \
+        "{name} is a production environment. To use it from the command line, turn on \
          \"Allow production environments\" in the app's Settings → Command line"
     )]
     Production { name: String },
@@ -127,7 +127,7 @@ fn select_in(
     })
 }
 
-/// The environment named (none: globals and collection only), refused when it is red and
+/// The environment named (none: globals and collection only), refused when it is production and
 /// the run would send without the app's permission.
 fn chosen_environment(
     db: &imposter_store::Tx<'_>,
@@ -146,7 +146,7 @@ fn chosen_environment(
         .into());
     };
     if purpose == Purpose::Run
-        && found.color == Some(EnvColor::Red)
+        && found.production
         && !kv::app_settings(db)?.allow_production_from_cli
     {
         return Err(ProfileError::Production {

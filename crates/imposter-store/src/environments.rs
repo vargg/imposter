@@ -3,7 +3,9 @@
 //! stay in the profile.
 
 use imposter_core::ids::EnvironmentId;
-use imposter_core::model::{EnvColor, SavedValues, Variables};
+use imposter_core::model::{
+    EnvColor, SavedValues, Variables, environment_is_production, environment_production_field,
+};
 use imposter_core::variables::{Scope, SecretScope, VariableContext};
 use rusqlite::Connection;
 
@@ -20,6 +22,7 @@ pub struct Environment {
     /// The values in effect: the file's, with this computer's local values over them.
     pub variables: Variables,
     pub color: Option<EnvColor>,
+    pub production: bool,
     /// Off: the file lists the names only, and the values stay on this computer.
     pub share_values: bool,
 }
@@ -51,6 +54,7 @@ fn to_environment(
         name: row.name.clone(),
         variables,
         color: row.color,
+        production: environment_is_production(row.color, row.production),
         share_values: row.share_values,
     })
 }
@@ -120,6 +124,7 @@ pub fn create_environment(
             uid,
             name: name.to_owned(),
             color: None,
+            production: None,
             share_values: true,
             variables: variables.clone(),
             saved_values: SavedValues::default(),
@@ -129,6 +134,7 @@ pub fn create_environment(
             name: name.to_owned(),
             variables: variables.clone(),
             color: None,
+            production: false,
             share_values: true,
         })
     })
@@ -153,7 +159,23 @@ pub fn set_environment_color(
     db.write(|state, _| {
         let uid = environment_uid(state, id).ok_or(StoreError::NotFound("environment"))?;
         if let Some(row) = state.model.environments.iter_mut().find(|e| e.uid == uid) {
+            let production = environment_is_production(row.color, row.production);
             row.color = color;
+            row.production = environment_production_field(color, production);
+        }
+        Ok(())
+    })
+}
+
+pub fn set_environment_production(
+    db: &Tx<'_>,
+    id: EnvironmentId,
+    production: bool,
+) -> Result<(), StoreError> {
+    db.write(|state, _| {
+        let uid = environment_uid(state, id).ok_or(StoreError::NotFound("environment"))?;
+        if let Some(row) = state.model.environments.iter_mut().find(|e| e.uid == uid) {
+            row.production = environment_production_field(row.color, production);
         }
         Ok(())
     })

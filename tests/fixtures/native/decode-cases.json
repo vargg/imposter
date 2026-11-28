@@ -100,7 +100,7 @@
   },
   {
     "name": "unsupported version",
-    "document": "{\"format\": \"imposter\", \"version\": 6, \"collection\": {\"name\": \"C\", \"description\": \"\", \"variables\": {}, \"folders\": [], \"requests\": []}, \"environments\": [], \"globals\": {}}",
+    "document": "{\"format\": \"imposter\", \"version\": 7, \"collection\": {\"name\": \"C\", \"description\": \"\", \"variables\": {}, \"folders\": [], \"requests\": []}, \"environments\": [], \"globals\": {}}",
     "accepted": false
   },
   {
