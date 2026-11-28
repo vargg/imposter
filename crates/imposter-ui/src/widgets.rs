@@ -1887,25 +1887,7 @@ fn var_edit_with(
     let multiline = hinted.and_then(|(json, hint)| json.map(|json| (json, hint)));
     let hint = hinted.map(|(_, hint)| hint);
     let id = var_edit_id(ui, label);
-    let ctx = ui.ctx().clone();
-    let completion: Option<Completion> = ctx.data(|d| d.get_temp(id));
-    // Not `rect_contains_pointer`: that is false whenever another layer (the popup) is on top.
-    let pointer = ctx.input(|i| i.pointer.latest_pos());
-    let hovering_popup = completion
-        .and_then(|c| c.rect)
-        .zip(pointer)
-        .is_some_and(|(rect, at)| rect.contains(at));
-    let focused = ctx.memory(|m| m.has_focus(id));
-    let (mut step, mut accept, mut dismiss) = (0_i64, false, false);
-    if focused && completion.is_some() {
-        ui.input_mut(|i| {
-            step += i64::from(i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown));
-            step -= i64::from(i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp));
-            accept = i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
-                || i.consume_key(egui::Modifiers::NONE, egui::Key::Tab);
-            dismiss = i.consume_key(egui::Modifiers::NONE, egui::Key::Escape);
-        });
-    }
+    let variable_edit = VariableEdit::read(ui, id);
 
     let snapshot = vars.snapshot;
     let (font, body_json) = match multiline {
@@ -1948,135 +1930,220 @@ fn var_edit_with(
     let output = edit.show(ui);
     let mut response = output.response.response;
     name(&response, label);
-    let tokens = vars::tokens(text);
-    if !tokens.is_empty() {
-        let description: Vec<String> = tokens
-            .iter()
-            .map(|t| {
-                let state = if snapshot.is_some_and(|s| s.definitions.contains_key(&t.name)) {
-                    "resolved"
-                } else {
-                    "not defined"
-                };
-                format!("{}: {state}", t.name)
-            })
-            .collect();
-        let description = format!("{}. Inspect variable: Alt+Enter", description.join("; "));
-        ctx.accesskit_node_builder(id, |node| node.set_description(description));
-    }
     let cursor = output
         .cursor_range
         .map(|range| char_to_byte(text, range.primary.index.0));
-
-    // Inspect on click or Alt+Enter.
-    let alt_enter =
-        response.has_focus() && ui.input_mut(|i| i.consume_shortcut(&crate::shortcuts::INSPECT));
-    // Under a character's line: a single line points from the field's edge, a body from the
-    // line itself, since the editor's edge can be a screen away.
-    let visible = response.rect.intersect(ui.clip_rect());
-    let below = |chars: usize| {
-        let at = output
+    let below = |byte: usize| {
+        output
             .galley
-            .pos_from_cursor(egui::text::CCursor::new(chars))
+            .pos_from_cursor(egui::text::CCursor::new(text[..byte].chars().count()))
             .left_bottom()
-            + output.galley_pos.to_vec2();
-        let y = if single_line {
-            response.rect.bottom()
-        } else {
-            at.y.clamp(visible.top(), visible.bottom())
-        };
-        egui::pos2(at.x.clamp(visible.left(), visible.right()), y)
+            + output.galley_pos.to_vec2()
     };
-    if (response.clicked() || alt_enter)
-        && let Some(token) = cursor.and_then(|c| vars::token_at(text, c))
-    {
-        *vars.inspect = Some(Inspection {
-            anchor: below(text[..token.range.start].chars().count()),
-            name: token.name,
-            masked: password,
-        });
-    }
-
-    // Suggest names while typing an unfinished `{{name`; clicking into a token only inspects.
-    let live = cursor
-        .filter(|_| response.has_focus())
-        .and_then(|c| vars::open_token(text, c).map(|(start, _)| (start, c)));
-    let token = match (completion, live) {
-        _ if dismiss => None,
-        (Some(_), Some(token)) => Some(token),
-        (None, Some(token)) if response.changed() => Some(token),
-        (Some(state), None) if hovering_popup && !response.has_focus() => {
-            let (start, at) = state.token;
-            (text.is_char_boundary(at)
-                && vars::open_token(text, at).is_some_and(|(s, _)| s == start))
-            .then_some(state.token)
-        }
-        _ => None,
+    let field = VariableField {
+        response: &response,
+        cursor,
+        single_line,
+        password,
+        width,
     };
-    let candidates = match (token, snapshot) {
-        (Some((start, cursor)), Some(snapshot)) => {
-            let query = &text[start + 2..cursor];
-            Some((start, cursor, vars::suggestions(snapshot, query)))
-        }
-        _ => None,
-    };
-    match candidates {
-        Some((start, cursor, items)) if !items.is_empty() => {
-            let mut state = completion.unwrap_or_default();
-            state.token = (start, cursor);
-            #[allow(
-                clippy::cast_possible_wrap,
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss
-            )] // tiny list indexes
-            {
-                state.selected =
-                    (state.selected as i64 + step).rem_euclid(items.len() as i64) as usize;
-            }
-            let mut chosen = accept.then(|| items[state.selected].name.clone());
-            let at = if single_line {
-                response.rect.left_bottom()
-            } else {
-                below(text[..start].chars().count())
-            };
-            let area = egui::Area::new(id.with("completion"))
-                .order(egui::Order::Foreground)
-                .fixed_pos(at + egui::vec2(0.0, 2.0))
-                .show(&ctx, |ui| {
-                    egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        ui.set_max_width(width.clamp(200.0, 360.0));
-                        for (index, item) in items.iter().enumerate() {
-                            let row = format!("{} · {}", item.name, item.detail);
-                            if option(ui, index == state.selected, row).clicked() {
-                                chosen = Some(item.name.clone());
-                            }
-                        }
-                    });
-                });
-            state.rect = Some(area.response.rect);
-            if let Some(name) = chosen {
-                let (completed, at) = vars::complete(text, start, cursor, &name);
-                *text = completed;
-                let mut edit_state = output.state;
-                let chars = text[..at].chars().count();
-                edit_state
-                    .cursor
-                    .set_char_range(Some(egui::text::CCursorRange::one(
-                        egui::text::CCursor::new(chars),
-                    )));
-                edit_state.store(&ctx, id);
-                ctx.memory_mut(|m| m.request_focus(id));
-                response.mark_changed();
-                ctx.data_mut(|d| d.remove_temp::<Completion>(id));
-            } else {
-                ctx.data_mut(|d| d.insert_temp(id, state));
-            }
-        }
-        _ => {
-            ctx.data_mut(|d| d.remove_temp::<Completion>(id));
-        }
+    if let Some((completed, at)) = variable_edit.show(ui, vars, text, field, below) {
+        *text = completed;
+        let mut edit_state = output.state;
+        edit_state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::one(
+                egui::text::CCursor::new(text[..at].chars().count()),
+            )));
+        edit_state.store(ui.ctx(), id);
+        response.mark_changed();
     }
     response
+}
+
+pub(crate) struct VariableEdit {
+    completion: Option<Completion>,
+    hovering_popup: bool,
+    step: i64,
+    accept: bool,
+    dismiss: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct VariableField<'a> {
+    pub response: &'a egui::Response,
+    pub cursor: Option<usize>,
+    pub single_line: bool,
+    pub password: bool,
+    pub width: f32,
+}
+
+impl VariableEdit {
+    pub fn read(ui: &Ui, id: egui::Id) -> Self {
+        let ctx = ui.ctx().clone();
+        let completion: Option<Completion> = ctx.data(|d| d.get_temp(id));
+        // Not `rect_contains_pointer`: that is false whenever another layer (the popup) is on top.
+        let pointer = ctx.input(|i| i.pointer.latest_pos());
+        let hovering_popup = completion
+            .and_then(|c| c.rect)
+            .zip(pointer)
+            .is_some_and(|(rect, at)| rect.contains(at));
+        let focused = ctx.memory(|m| m.has_focus(id));
+        let (mut step, mut accept, mut dismiss) = (0_i64, false, false);
+        if focused && completion.is_some() {
+            ui.input_mut(|i| {
+                step += i64::from(i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown));
+                step -= i64::from(i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp));
+                accept = i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
+                    || i.consume_key(egui::Modifiers::NONE, egui::Key::Tab);
+                dismiss = i.consume_key(egui::Modifiers::NONE, egui::Key::Escape);
+            });
+        }
+        Self {
+            completion,
+            hovering_popup,
+            step,
+            accept,
+            dismiss,
+        }
+    }
+
+    pub fn show(
+        self,
+        ui: &Ui,
+        vars: &mut VarUi,
+        text: &str,
+        field: VariableField<'_>,
+        position: impl Fn(usize) -> egui::Pos2,
+    ) -> Option<(String, usize)> {
+        let Self {
+            completion,
+            hovering_popup,
+            step,
+            accept,
+            dismiss,
+        } = self;
+        let VariableField {
+            response,
+            cursor,
+            single_line,
+            password,
+            width,
+        } = field;
+        let ctx = ui.ctx();
+        let id = response.id;
+        let snapshot = vars.snapshot;
+        let visible = response.rect.intersect(ui.clip_rect());
+        let below = |byte| {
+            let at = position(byte);
+            let y = if single_line {
+                response.rect.bottom()
+            } else {
+                at.y.clamp(visible.top(), visible.bottom())
+            };
+            egui::pos2(at.x.clamp(visible.left(), visible.right()), y)
+        };
+        let tokens = vars::tokens(text);
+        if !tokens.is_empty() {
+            let description: Vec<String> = tokens
+                .iter()
+                .map(|t| {
+                    let state = if snapshot.is_some_and(|s| s.definitions.contains_key(&t.name)) {
+                        "resolved"
+                    } else {
+                        "not defined"
+                    };
+                    format!("{}: {state}", t.name)
+                })
+                .collect();
+            let description = format!("{}. Inspect variable: Alt+Enter", description.join("; "));
+            ctx.accesskit_node_builder(id, |node| node.set_description(description));
+        }
+        let alt_enter = response.has_focus()
+            && ui.input_mut(|i| i.consume_shortcut(&crate::shortcuts::INSPECT));
+        if (response.clicked() || alt_enter)
+            && let Some(token) = cursor.and_then(|c| vars::token_at(text, c))
+        {
+            *vars.inspect = Some(Inspection {
+                anchor: below(token.range.start),
+                name: token.name,
+                masked: password,
+            });
+        }
+
+        // Suggest names while typing an unfinished `{{name`; clicking into a token only inspects.
+        let live = cursor
+            .filter(|_| response.has_focus())
+            .and_then(|c| vars::open_token(text, c).map(|(start, _)| (start, c)));
+        let token = match (completion, live) {
+            _ if dismiss => None,
+            (Some(_), Some(token)) => Some(token),
+            (None, Some(token)) if response.changed() => Some(token),
+            (Some(state), None) if hovering_popup && !response.has_focus() => {
+                let (start, at) = state.token;
+                (text.is_char_boundary(at)
+                    && vars::open_token(text, at).is_some_and(|(s, _)| s == start))
+                .then_some(state.token)
+            }
+            _ => None,
+        };
+        let candidates = match (token, snapshot) {
+            (Some((start, cursor)), Some(snapshot)) => {
+                let query = &text[start + 2..cursor];
+                Some((start, cursor, vars::suggestions(snapshot, query)))
+            }
+            _ => None,
+        };
+        let mut replacement = None;
+        match candidates {
+            Some((start, cursor, items)) if !items.is_empty() => {
+                let mut state = completion.unwrap_or_default();
+                state.token = (start, cursor);
+                #[allow(
+                    clippy::cast_possible_wrap,
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss
+                )] // tiny list indexes
+                {
+                    state.selected =
+                        (state.selected as i64 + step).rem_euclid(items.len() as i64) as usize;
+                }
+                let mut chosen = accept.then(|| items[state.selected].name.clone());
+                let at = if single_line {
+                    response.rect.left_bottom()
+                } else {
+                    below(start)
+                };
+                let area = egui::Area::new(id.with("completion"))
+                    .order(egui::Order::Foreground)
+                    .fixed_pos(at + egui::vec2(0.0, 2.0))
+                    .show(ctx, |ui| {
+                        egui::Frame::popup(ui.style()).show(ui, |ui| {
+                            ui.set_max_width(width.clamp(200.0, 360.0));
+                            for (index, item) in items.iter().enumerate() {
+                                let row = format!("{} · {}", item.name, item.detail);
+                                if option(ui, index == state.selected, row).clicked() {
+                                    chosen = Some(item.name.clone());
+                                }
+                            }
+                        });
+                    });
+                state.rect = Some(area.response.rect);
+                if let Some(name) = chosen {
+                    let (completed, at) = vars::complete(text, start, cursor, &name);
+                    replacement = Some((completed, at));
+                    ctx.memory_mut(|m| m.request_focus(id));
+                    ctx.data_mut(|d| d.remove_temp::<Completion>(id));
+                } else {
+                    ctx.data_mut(|d| d.insert_temp(id, state));
+                }
+            }
+            _ => {
+                ctx.data_mut(|d| d.remove_temp::<Completion>(id));
+            }
+        }
+        replacement
+    }
 }
 
 /// Focus a single-line field and select all of its text, as Cmd/Ctrl+L does for the URL.
@@ -3318,26 +3385,15 @@ pub fn method_picker(ui: &mut Ui, method: &mut String, custom: &mut Option<Strin
 }
 
 /// Fill the pane below the header with an independently scrolling text editor.
-pub fn body_editor(
-    ui: &mut Ui,
-    text: &mut String,
-    json: bool,
-    vars: &mut VarUi,
-    focus: bool,
-) -> bool {
-    let was_empty = text.trim().is_empty();
+pub(crate) fn body_editor(ui: &mut Ui, text: &mut String, vars: &mut VarUi) -> bool {
     let width = ui.available_width();
     let fill = ui.available_height();
-    let changed = egui::ScrollArea::vertical()
+    egui::ScrollArea::vertical()
         .id_salt("request body")
         .max_height(fill)
         .min_scrolled_height(fill)
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            let id = var_edit_id(ui, "Request body");
-            let typing = (json && text.len() <= HIGHLIGHT_LIMIT)
-                .then(|| Typing::read(ui, id, text))
-                .flatten();
             let mut field = var_edit_with(
                 ui,
                 text,
@@ -3345,33 +3401,14 @@ pub fn body_editor(
                 width,
                 false,
                 vars,
-                Some((Some(json), "Enter request body (JSON, XML, etc.)")),
+                Some((Some(false), "Enter request body (JSON, XML, etc.)")),
             );
-            if focus {
-                field.request_focus();
-            }
             if text.len() > HIGHLIGHT_LIMIT {
                 field = field.on_hover_text("Large body: highlighting is off");
             }
-            let changed = field.changed();
-            if let Some(typing) = typing {
-                typing.help(ui, id, text, changed);
-            }
-            changed
+            field.changed()
         })
-        .inner;
-    // A document pasted into an empty body is laid out at once; one typed is left alone,
-    // since re-indenting under the cursor would fight it.
-    let pasted = ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Paste(_))));
-    if json
-        && changed
-        && was_empty
-        && pasted
-        && let Some(formatted) = viewer::format_json_body(text)
-    {
-        *text = formatted;
-    }
-    changed
+        .inner
 }
 
 fn body_spans(text: &str, json: bool) -> Spans {
@@ -3586,6 +3623,62 @@ impl ViewerState {
             (self.current + count - 1) % count
         };
         self.scroll_to = Some(self.matches[self.current].start);
+    }
+    pub(crate) fn invalidate_search(&mut self) {
+        self.searched = None;
+        self.matches.clear();
+        self.scroll_to = None;
+    }
+
+    pub(crate) fn take_match_to_reveal(&mut self) -> Option<usize> {
+        self.scroll_to.take()
+    }
+
+    pub(crate) fn current_match(&self) -> Option<&std::ops::Range<usize>> {
+        self.find_open
+            .then(|| self.matches.get(self.current))
+            .flatten()
+    }
+
+    pub(crate) fn show_find(&mut self, ui: &mut Ui, text: &str, label: &str) {
+        if !self.find_open {
+            return;
+        }
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = crate::theme::spacing().xs;
+            let gap = ui.spacing().item_spacing.x;
+            let available = ui.available_width() - 3.0 * (icons::size() + gap);
+            let status_width = text_width(ui, RichText::new("Match 1 of 1"));
+            let width = (available - status_width - gap).clamp(72.0, 220.0);
+            let field = ui.add(
+                egui::TextEdit::singleline(&mut self.query)
+                    .hint_text("Find in displayed text")
+                    .desired_width(width),
+            );
+            name(&field, label);
+            if self.focus_find {
+                field.request_focus();
+                self.focus_find = false;
+            }
+            self.refresh(text);
+            if field.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.find_open = false;
+            }
+            let next =
+                icons::button_with_hint(ui, Icon::ChevronDown, "Next", "Next (Enter)", false);
+            if (field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                || next.clicked()
+            {
+                self.step(true);
+            }
+            if icons::button(ui, Icon::ChevronUp, "Previous", false).clicked() {
+                self.step(false);
+            }
+            if icons::button(ui, Icon::Close, "Close", false).clicked() {
+                self.find_open = false;
+            }
+            ui.add(egui::Label::new(self.match_status()).truncate());
+        });
     }
 }
 
@@ -3966,43 +4059,7 @@ pub fn code_viewer(
     {
         state.open_find();
     }
-    if state.find_open {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = crate::theme::spacing().xs;
-            let gap = ui.spacing().item_spacing.x;
-            let available = ui.available_width() - 3.0 * (icons::size() + gap);
-            let status_width = text_width(ui, RichText::new("Match 1 of 1"));
-            let width = (available - status_width - gap).clamp(72.0, 220.0);
-            let field = ui.add(
-                egui::TextEdit::singleline(&mut state.query)
-                    .hint_text("Find in displayed text")
-                    .desired_width(width),
-            );
-            name(&field, &format!("Find in {id}"));
-            if state.focus_find {
-                field.request_focus();
-                state.focus_find = false;
-            }
-            state.refresh(text);
-            if field.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                state.find_open = false;
-            }
-            let next =
-                icons::button_with_hint(ui, Icon::ChevronDown, "Next", "Next (Enter)", false);
-            if (field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
-                || next.clicked()
-            {
-                state.step(true);
-            }
-            if icons::button(ui, Icon::ChevronUp, "Previous", false).clicked() {
-                state.step(false);
-            }
-            if icons::button(ui, Icon::Close, "Close", false).clicked() {
-                state.find_open = false;
-            }
-            ui.add(egui::Label::new(state.match_status()).truncate());
-        });
-    }
+    state.show_find(ui, text, &format!("Find in {id}"));
 
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
@@ -4139,7 +4196,7 @@ fn unfold_around(folding: &mut Folding<'_>, offset: usize, text: &str) {
 }
 
 /// Give a byte range of a laid-out job a background, splitting sections as needed.
-fn mark(job: &mut LayoutJob, range: std::ops::Range<usize>, background: Color32) {
+pub(crate) fn mark(job: &mut LayoutJob, range: std::ops::Range<usize>, background: Color32) {
     restyle(job, range, |format| format.background = background);
 }
 

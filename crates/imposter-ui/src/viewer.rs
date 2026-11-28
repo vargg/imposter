@@ -231,29 +231,12 @@ pub fn format_json_body(text: &str) -> Option<String> {
     Some(reindent(text))
 }
 
-pub(crate) struct RequestJson {
-    pub source: String,
-    pub formatted: Result<String, serde_json::Error>,
-    pub outline: Option<Outline>,
-}
-
-impl RequestJson {
-    pub fn new(text: &str) -> Self {
-        let formatted = check_json_template(text).map(|()| reindent(text));
-        // Template validation accepts bare placeholders, which have no JSON structure.
-        let outline = formatted.as_ref().ok().and_then(|text| {
-            serde_json::from_str::<serde::de::IgnoredAny>(text).ok()?;
-            Outline::build(text)
-        });
-        Self {
-            source: text.to_owned(),
-            formatted,
-            outline,
-        }
-    }
-}
-
 fn reindent(text: &str) -> String {
+    reindent_mapped(text, |_, _, _| {})
+}
+
+/// Report the source offset, output offset and length of each copied span.
+pub(crate) fn reindent_mapped(text: &str, mut copied: impl FnMut(usize, usize, usize)) -> String {
     let mut out = String::with_capacity(text.len() + text.len() / 2);
     let mut depth = 0_usize;
     let newline = |out: &mut String, depth: usize| {
@@ -262,8 +245,10 @@ fn reindent(text: &str) -> String {
     };
     let mut rest = text;
     while let Some(c) = rest.chars().next() {
+        let start = text.len() - rest.len();
         // A placeholder standing for a value is copied as typed, not opened as an object.
         if let Some(len) = placeholder_len(rest) {
+            copied(start, out.len(), len);
             out.push_str(&rest[..len]);
             rest = &rest[len..];
             continue;
@@ -271,6 +256,7 @@ fn reindent(text: &str) -> String {
         rest = &rest[c.len_utf8()..];
         match c {
             '"' => {
+                let at = out.len();
                 out.push('"');
                 let mut chars = rest.char_indices();
                 let mut end = rest.len();
@@ -286,14 +272,17 @@ fn reindent(text: &str) -> String {
                         _ => {}
                     }
                 }
+                copied(start, at, end + 1);
                 out.push_str(&rest[..end]);
                 rest = &rest[end..];
             }
             '{' | '[' => {
+                copied(start, out.len(), 1);
                 out.push(c);
                 let close = if c == '{' { '}' } else { ']' };
                 rest = rest.trim_start();
                 if let Some(after) = rest.strip_prefix(close) {
+                    copied(text.len() - rest.len(), out.len(), 1);
                     out.push(close);
                     rest = after;
                 } else {
@@ -304,15 +293,23 @@ fn reindent(text: &str) -> String {
             '}' | ']' => {
                 depth = depth.saturating_sub(1);
                 newline(&mut out, depth);
+                copied(start, out.len(), 1);
                 out.push(c);
             }
             ',' => {
+                copied(start, out.len(), 1);
                 out.push(',');
                 newline(&mut out, depth);
             }
-            ':' => out.push_str(": "),
+            ':' => {
+                copied(start, out.len(), 1);
+                out.push_str(": ");
+            }
             c if c.is_whitespace() => {}
-            c => out.push(c),
+            c => {
+                copied(start, out.len(), c.len_utf8());
+                out.push(c);
+            }
         }
     }
     out

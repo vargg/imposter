@@ -419,13 +419,16 @@ fn walk(app: &mut support::App, label: &str, stream: &StreamServer) -> Vec<Strin
             .editor;
         (
             std::mem::replace(&mut editor.body_type, BodyType::Json),
-            std::mem::replace(&mut editor.body_text, r#"{"nested":{"id":1}}"#.into()),
+            std::mem::replace(
+                &mut editor.body_text,
+                "{\n  \"nested\": {\n    \"id\": 1\n  }\n}".into(),
+            ),
         )
     };
     check(app, "valid JSON body header");
-    walk_body_outline(app, "side-by-side", &mut check);
+    walk_body_folding(app, "side-by-side", &mut check);
     click(&mut app.harness, "Stack request and response");
-    walk_body_outline(app, "stacked", &mut check);
+    walk_body_folding(app, "stacked", &mut check);
     click(&mut app.harness, "Put request and response side by side");
     app.harness
         .state_mut()
@@ -1142,24 +1145,27 @@ fn walk(app: &mut support::App, label: &str, stream: &StreamServer) -> Vec<Strin
     found
 }
 
-fn walk_body_outline(
+fn walk_body_folding(
     app: &mut support::App,
     orientation: &str,
     check: &mut impl FnMut(&mut support::App, &str),
 ) {
-    click(&mut app.harness, "Outline");
-    app.harness.get_by_label("Fold $.nested");
-    check(app, &format!("{orientation} request body outline"));
-    click(&mut app.harness, "More outline tools");
-    check(app, &format!("{orientation} request body outline tools"));
+    click(&mut app.harness, "Fold $.nested");
+    app.harness.get_by_label("Unfold $.nested");
+    check(app, &format!("{orientation} request body folding"));
+    click(&mut app.harness, "More body tools");
+    check(app, &format!("{orientation} request body folding tools"));
     click(&mut app.harness, "Expand all");
+    if app.harness.query_by_label("Find in request body").is_none() {
+        click(&mut app.harness, "More body tools");
+    }
     click(&mut app.harness, "Find in request body");
-    support::text_input(&app.harness, "Find in request body outline").type_text("id");
+    support::text_input(&app.harness, "Find in request body").type_text("id");
     check(
         app,
-        &format!("{orientation} request body outline with Find"),
+        &format!("{orientation} request body folding with Find"),
     );
-    click(&mut app.harness, "Outline");
+    click(&mut app.harness, "Close");
 }
 
 fn walk_send_controls(

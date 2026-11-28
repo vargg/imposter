@@ -35,7 +35,7 @@ Part of the [Imposter agent manual](../../AGENTS.md). Decisions governing egui/e
 - **The layout lint gates every screen** (`imposter-ui/tests/layout.rs`).
   - **Coverage:** at the minimum and a wide window, in both themes and both densities, it
     walks the screens, each Variables tab and scope type, every Settings category, the
-    request Settings and Scripts tabs and the JSON body Outline in both pane orientations,
+    request Settings and Scripts tabs and JSON body folding in both pane orientations,
     response tools and filters, the collapsed and filtered request tree, long environment names, Cancel and Stop,
     blocked sends and capture warnings, each Mocks response tab, mock script and server
     states, Load metrics, Run progress and results, the unified History tabs, and the dialogs.
@@ -559,8 +559,9 @@ Part of the [Imposter agent manual](../../AGENTS.md). Decisions governing egui/e
 - **The Body tab has a single header**. The named Body type group uses None, JSON, Text,
   Form, Multipart and File as segment labels so the choices fit a typical split pane.
   Each segment gives its full name on hover and in its accessible description. Narrower
-  panes use the Body type combo with full names. While editing, JSON status, Format body
-  and Outline are aligned at the right. Parse errors retain their error color and line
+  panes use the Body type combo with full names. JSON status, Format body, Find and More
+  body tools are aligned at the right, with Find in the menu when space is tight.
+  Parse errors retain their error color and line
   number, and their hover text gives the full error when the label truncates. Moving the tools into the header
   puts them next to the type they act on and leaves the editor all the space below it,
   never shorter than about four lines (a fixed ten rows left most of a large pane empty,
@@ -577,9 +578,9 @@ Part of the [Imposter agent manual](../../AGENTS.md). Decisions governing egui/e
   becomes `{{}}` and the name suggestions still open), wrap a selection, and a typed
   closer steps over the one there; Backspace removes an empty pair; Enter keeps the
   indent, one level more after an opener, with the closer on its own line; a closer on a
-  line of indent goes one level out. The help is computed from the text before the key
-  and applied only when egui made exactly the plain edit, so a paste, IME or an accepted
-  suggestion is left as egui made it, and undo never stops at a half pair. A pasted
+  line of indent goes one level out. Typing aids apply to individual keys. Paste, IME
+  and accepted suggestions keep their own input handling, and undo treats an inserted
+  pair as one edit. A pasted
   minified body used to stay on one line, templated bodies were reported as invalid,
   and JSON typed by hand needed every closer and indent typed too.
 
@@ -596,23 +597,22 @@ Part of the [Imposter agent manual](../../AGENTS.md). Decisions governing egui/e
   `script_editors_fit_and_reveal_the_last_line_in_every_layout` and
   `a_folders_scripts_are_edited_in_a_dialog_and_run_around_its_requests`.
 
-- **The egui `TextEdit` highlights `{{var}}` and JSON up to 64 KiB.** Above that limit
-  the editor's tooltip explains that highlighting is off. Per interactive frame the editor
-  costs about 4 ms at 64 KiB, 24 ms at 256 KiB and 130 ms at 1 MiB
-  (plain), and highlighting adds about 30%. Larger bodies stay editable but slow; a custom
-  virtualized editor would be needed to fix that and is out of scope.
+- **Body editors highlight `{{var}}` and JSON up to 64 KiB.** Above that limit the tooltip
+  explains that highlighting is off. Large unfolded bodies still incur layout work for
+  their full visible text.
 
-- **JSON request bodies have a read-only Outline.** The Body header toggle shows a
-  formatted view with the response viewer's fold markers. Find and More outline tools
-  share the Body header so Find has room in a short stacked pane. The menu offers
-  Collapse all, Expand all and Format body. Placeholders inside strings are shown as typed.
-  Incomplete JSON and bare placeholders disable the toggle with “Outline needs valid JSON”.
-  Toggling it off, typing, or pressing Enter in the view returns focus to the editor
-  with its text intact.
-  The open request keeps its toggle and folds for the session. Changing body text resets
-  the folds, and switching to another body type turns Outline off. Why: egui’s `TextEdit`
-  cannot hide lines. Replacing folded text with placeholders breaks undo, cursor positions
-  and `{{var}}` editing, and a custom editor is out of scope.
+- **JSON request bodies fold inside the editor.** Gutter carets fold multiline objects
+  and arrays, including in templates with bare placeholders. Format body lays out compact
+  JSON for folding. More body tools offers Collapse all (leaving the root open) and
+  Expand all. Find searches the source and opens folds hiding the active match. A short
+  stacked split gives the editor enough height for text below Find. Copy path
+  and Copy value are in the editor's context menu.
+  A request keeps its folds for the session across ordinary valid edits. Invalid JSON
+  expands everything so the user can see and repair it. The widget maps the displayed
+  characters to UTF-8 offsets in the source. This lets caret movement use the visible
+  text while undo, selection edits, clipboard operations, saving, and sending all use
+  the original text. A deletion with an empty selection opens a fold it would enter.
+  The Body tab tests exercise folding alongside editing and verify the saved and sent bytes.
 
 - **Variables in the editor:** fields mark `{{name}}` tokens with the highlight pattern
   `\{\{([^{}\n]+)\}\}` (stricter than the resolution pattern, so half-typed text is not marked): defined names and

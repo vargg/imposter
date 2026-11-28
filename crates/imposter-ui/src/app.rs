@@ -914,29 +914,7 @@ pub struct EditorPane {
     /// "Clear all" confirmations per table: queries, headers, cookies, form, multipart.
     pub confirm_clear: [bool; 5],
     pub token: TokenView,
-    pub(crate) body_outline: BodyOutline,
-}
-
-#[derive(Default)]
-pub(crate) struct BodyOutline {
-    pub(crate) open: bool,
-    pub(crate) folds: BTreeSet<usize>,
-    pub(crate) view: ViewerState,
-    pub(crate) json: Option<crate::viewer::RequestJson>,
-}
-
-impl BodyOutline {
-    pub(crate) fn sync(&mut self, kind: BodyType, text: &str) {
-        if kind != BodyType::Json {
-            *self = Self::default();
-        } else if self.json.as_ref().is_none_or(|json| json.source != text) {
-            let json = crate::viewer::RequestJson::new(text);
-            self.open &= json.outline.is_some();
-            self.folds.clear();
-            self.view = ViewerState::new();
-            self.json = Some(json);
-        }
-    }
+    pub(crate) body_editor: crate::body_editor::State,
 }
 
 /// What the Auth tab knows of the open request's OAuth 2.0 token.
@@ -973,7 +951,7 @@ impl EditorPane {
             custom_method: None,
             confirm_clear: [false; 5],
             token: TokenView::default(),
-            body_outline: BodyOutline::default(),
+            body_editor: crate::body_editor::State::default(),
         }
     }
 }
@@ -1362,7 +1340,7 @@ pub struct State {
     pub tree: Option<TreeView>,
     pub selected: Option<NodeId>,
     pub editor: Option<EditorPane>,
-    body_outlines: BTreeMap<RequestId, BodyOutline>,
+    body_editors: BTreeMap<RequestId, crate::body_editor::State>,
     pub saver: Saver,
     pub response: ResponsePane,
     pub layout: WorkspaceLayout,
@@ -1455,7 +1433,7 @@ impl ImposterApp {
                 tree: None,
                 selected: None,
                 editor: None,
-                body_outlines: BTreeMap::new(),
+                body_editors: BTreeMap::new(),
                 saver: Saver::default(),
                 response: ResponsePane::default(),
                 layout: WorkspaceLayout::default(),
@@ -2436,7 +2414,7 @@ impl ImposterApp {
         let mut pane = EditorPane::new(editor);
         if let Some(previous) = self.state.editor.take() {
             pane.tab = previous.tab;
-            pane.body_outline = previous.body_outline;
+            pane.body_editor = previous.body_editor;
         }
         self.state.editor = Some(pane);
         self.state.disk_change = None;
@@ -2619,10 +2597,10 @@ impl ImposterApp {
         }
         self.state.selected = editor.id().map(NodeId::Request);
         let id = editor.id();
-        self.retain_body_outline();
+        self.retain_body_editor();
         let mut pane = EditorPane::new(editor);
-        if let Some(outline) = id.and_then(|id| self.state.body_outlines.remove(&id)) {
-            pane.body_outline = outline;
+        if let Some(body_editor) = id.and_then(|id| self.state.body_editors.remove(&id)) {
+            pane.body_editor = body_editor;
         }
         self.state.editor = Some(pane);
         self.state.response.clear();
@@ -2638,14 +2616,14 @@ impl ImposterApp {
         }
     }
 
-    fn retain_body_outline(&mut self) {
+    fn retain_body_editor(&mut self) {
         if let Some(pane) = &mut self.state.editor
             && let Some(id) = pane.editor.id()
-            && (pane.body_outline.open || !pane.body_outline.folds.is_empty())
+            && (pane.body_editor.has_collapsed_folds() || pane.body_editor.find.find_open)
         {
             self.state
-                .body_outlines
-                .insert(id, std::mem::take(&mut pane.body_outline));
+                .body_editors
+                .insert(id, std::mem::take(&mut pane.body_editor));
         }
     }
 
@@ -2658,7 +2636,7 @@ impl ImposterApp {
         if let Some(id) = self.state.editor.as_ref().and_then(|pane| pane.editor.id()) {
             self.state.saver.forget(id);
         }
-        self.retain_body_outline();
+        self.retain_body_editor();
         self.state.editor = None;
         self.state.selected = None;
         self.state.generation += 1;
@@ -2910,7 +2888,7 @@ impl ImposterApp {
                 let tab = pane.tab;
                 let mut fresh = EditorPane::new(Editor::load(&baseline));
                 fresh.tab = tab;
-                fresh.body_outline = std::mem::take(&mut pane.body_outline);
+                fresh.body_editor = std::mem::take(&mut pane.body_editor);
                 self.state.editor = Some(fresh);
             }
         } else {
@@ -3760,16 +3738,18 @@ impl ImposterApp {
             }
             Action::PasteCurl(command) => self.paste_curl(&command, now),
             Action::FormatBody => {
-                let formatted = self.state.editor.as_mut().and_then(|pane| {
+                let formatted = self.state.editor.as_mut().is_some_and(|pane| {
                     let editor = &mut pane.editor;
-                    let json = editor.body_type == BodyType::Json;
-                    let formatted = crate::viewer::format_json_body(&editor.body_text)
-                        .filter(|f| json && *f != editor.body_text)?;
-                    editor.body_text = formatted;
-                    pane.tab = EditorTab::Body;
-                    Some(())
+                    if editor.body_type == BodyType::Json
+                        && pane.body_editor.format(&mut editor.body_text)
+                    {
+                        pane.tab = EditorTab::Body;
+                        true
+                    } else {
+                        false
+                    }
                 });
-                if formatted.is_some() {
+                if formatted {
                     self.edited(false, false, now);
                 }
             }

@@ -5,9 +5,7 @@ use egui::{Align, Layout, Rect, RichText, Sense, Ui, UiBuilder, vec2};
 use imposter_app::core::ids::FolderId;
 use imposter_app::core::model::BodyType;
 
-use crate::app::{
-    Action, BodyOutline, EditorTab, ImposterApp, ResponseTab, Screen, State, TokenAction,
-};
+use crate::app::{Action, EditorTab, ImposterApp, ResponseTab, Screen, State, TokenAction};
 use crate::dialogs::{Dialog, NamePurpose};
 use crate::editor::BODY_CHOICES;
 use crate::history_screen::HistoryViewer;
@@ -1635,18 +1633,25 @@ fn split(state: &mut State, ui: &mut Ui) {
         }
         Orientation::Stacked => {
             let total = area.height() - SEPARATOR;
-            // Scripts need room for phase controls and at least one line in each editor.
-            // Give them more of a short split while preserving room for response controls.
-            let (min_request, min_response) = if state
-                .editor
-                .as_ref()
-                .is_some_and(|pane| pane.tab == EditorTab::Scripts)
-            {
-                let min_response = (total - 260.0).clamp(56.0, crate::layout::MIN_PANE_TALL);
-                (260.0_f32.min(total - min_response), min_response)
-            } else {
-                (crate::layout::MIN_PANE_TALL, crate::layout::MIN_PANE_TALL)
+            // Keep a row of editable text below the JSON tools and Find in a short split.
+            // Scripts need extra room for two editors and their phase controls.
+            let min_request = match state.editor.as_ref() {
+                Some(pane) if pane.tab == EditorTab::Scripts => Some(260.0_f32),
+                Some(pane)
+                    if pane.tab == EditorTab::Body && pane.editor.body_type == BodyType::Json =>
+                {
+                    Some(crate::layout::MIN_PANE_TALL)
+                }
+                _ => None,
             };
+            let (min_request, min_response) = min_request.map_or(
+                (crate::layout::MIN_PANE_TALL, crate::layout::MIN_PANE_TALL),
+                |min_request| {
+                    let min_response =
+                        (total - min_request).clamp(56.0, crate::layout::MIN_PANE_TALL);
+                    (min_request.min(total - min_response), min_response)
+                },
+            );
             let height = crate::layout::split(total, ratio, min_request, min_response);
             let first = Rect::from_min_size(area.min, vec2(area.width(), height));
             let handle = Rect::from_min_size(first.left_bottom(), vec2(area.width(), SEPARATOR));
@@ -2195,54 +2200,16 @@ fn body_tab(
     actions: &mut Vec<Action>,
 ) {
     let editor = &mut pane.editor;
-    let outline = &mut pane.body_outline;
-    let was_open = outline.open;
-    let (mut edited, toggle_focused) = body_header(
-        ui,
-        &mut editor.body_type,
-        &editor.body_text,
-        outline,
-        actions,
-    );
-    let resume_editing = was_open && (!outline.open || outline_edit_key(ui, toggle_focused));
-    if resume_editing {
-        outline.open = false;
-        outline.view = widgets::ViewerState::new();
-    }
-    if outline.open
-        && let Some(json) = &outline.json
-        && let (Ok(text), Some(structure)) = (&json.formatted, &json.outline)
-    {
-        widgets::code_viewer(
-            ui,
-            "request body outline",
-            &mut outline.view,
-            text,
-            Language::Json,
-            Some(widgets::Folding {
-                outline: structure,
-                folded: &mut outline.folds,
-                add_check: false,
-            }),
-        );
-        return;
-    }
+    let body = &mut pane.body_editor;
+    let mut edited = body_header(ui, &mut editor.body_type, &editor.body_text, body, actions);
     let mut pick = None;
     edited |= match editor.body_type {
         BodyType::None => {
             ui.label(tone_text("This request has no body", Tone::Muted));
             false
         }
-        BodyType::Json | BodyType::Plain | BodyType::Text => {
-            // Only the text scrolls, so its viewport height stays independent of the scroll offset.
-            widgets::body_editor(
-                ui,
-                &mut editor.body_text,
-                editor.body_type == BodyType::Json,
-                vars,
-                resume_editing,
-            )
-        }
+        BodyType::Json => crate::body_editor::show(ui, &mut editor.body_text, body, vars),
+        BodyType::Plain | BodyType::Text => widgets::body_editor(ui, &mut editor.body_text, vars),
         BodyType::Urlencoded | BodyType::FormData | BodyType::Multipart => {
             egui::ScrollArea::both()
                 .id_salt("body fields")
@@ -2299,89 +2266,19 @@ fn body_tab(
     }
 }
 
-fn outline_edit_key(ui: &Ui, toggle_focused: bool) -> bool {
-    if egui::Popup::is_any_open(ui.ctx()) {
-        return false;
-    }
-    let area = ui.available_rect_before_wrap();
-    let in_outline = match ui.memory(egui::Memory::focused) {
-        Some(id) => {
-            // Find and fields outside this view keep their own typing and Enter behavior.
-            egui::TextEdit::load_state(ui.ctx(), id).is_none()
-                && ui
-                    .ctx()
-                    .read_response(id)
-                    .is_some_and(|r| area.contains(r.rect.center()))
-        }
-        None => ui.rect_contains_pointer(area),
-    };
-    if !toggle_focused && !in_outline {
-        return false;
-    }
-    ui.input_mut(|input| {
-        let enter = input.consume_key(egui::Modifiers::NONE, egui::Key::Enter);
-        let mut text = false;
-        input.events.retain(|event| {
-            let typed = matches!(
-                event,
-                egui::Event::Text(value) | egui::Event::Ime(egui::ImeEvent::Commit(value))
-                    if !value.is_empty()
-            );
-            text |= typed;
-            !typed
-        });
-        enter || text
-    })
-}
-
-fn body_outline_tools(
-    ui: &mut Ui,
-    outline: &viewer::Outline,
-    folds: &mut std::collections::BTreeSet<usize>,
-    view: &mut widgets::ViewerState,
-    can_format: bool,
-    actions: &mut Vec<Action>,
-) {
-    if icons::button(ui, Icon::Search, "Find in request body", false).clicked() {
-        view.open_find();
-    }
-    icons::menu(ui, Icon::More, "More outline tools", |ui| {
-        if widgets::option(ui, false, "Collapse all").clicked() {
-            *folds = outline.collapse_all();
-            ui.close();
-        }
-        if widgets::option(ui, false, "Expand all").clicked() {
-            folds.clear();
-            ui.close();
-        }
-        if ui
-            .add_enabled_ui(can_format, |ui| widgets::option(ui, false, "Format body"))
-            .inner
-            .clicked()
-        {
-            actions.push(Action::FormatBody);
-            ui.close();
-        }
-    });
-}
-
 fn body_header(
     ui: &mut Ui,
     body_type: &mut BodyType,
     text: &str,
-    outline: &mut BodyOutline,
+    body: &mut crate::body_editor::State,
     actions: &mut Vec<Action>,
-) -> (bool, bool) {
-    let mut toggle_focused = false;
+) -> bool {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = crate::theme::spacing().xs;
         // Keep the picker steady as the JSON status appears or changes during editing.
         let gap = ui.spacing().item_spacing.x;
-        let reserve = if outline.open {
-            3.0 * (icons::size() + gap)
-        } else {
-            widgets::text_width(ui, crate::theme::meta("Valid JSON")) + icons::size() + 2.0 * gap
-        };
+        let status_width = widgets::text_width(ui, crate::theme::meta("Valid JSON"));
+        let reserve = status_width + icons::size() + 2.0 * gap;
         let previous = *body_type;
         if !widgets::compact_segments(ui, "Body type", body_type, &BODY_CHOICES, reserve) {
             let selected = BODY_CHOICES
@@ -2400,47 +2297,15 @@ fn body_header(
             });
             name(&picker, "Body type");
         }
-        outline.sync(*body_type, text);
-        if let Some(json) = &outline.json {
+        if *body_type == BodyType::Json {
+            body.sync(text);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let available = json.outline.is_some();
-                let hint = if !available {
-                    "Outline needs valid JSON"
-                } else if outline.open {
-                    "Return to the body editor"
-                } else {
-                    "Show foldable JSON outline"
-                };
-                let toggle = ui
-                    .add_enabled_ui(available, |ui| {
-                        icons::button_with_hint(ui, Icon::Variables, "Outline", hint, outline.open)
-                    })
-                    .inner;
-                if toggle.clicked() {
-                    outline.open = !outline.open;
-                    if outline.open {
-                        toggle.request_focus();
-                    }
-                }
-                toggle_focused = toggle.has_focus();
-                let enabled = json
-                    .formatted
-                    .as_ref()
-                    .is_ok_and(|formatted| formatted != text);
-                // A second toolbar would leave too little room for Find in a short stacked pane.
-                if outline.open
-                    && let Some(structure) = &json.outline
-                {
-                    body_outline_tools(
-                        ui,
-                        structure,
-                        &mut outline.folds,
-                        &mut outline.view,
-                        enabled,
-                        actions,
-                    );
+                let show_find = ui.available_width() >= status_width + 3.0 * (icons::size() + gap);
+                body_tools(ui, body, show_find);
+                let Some(formatted) = body.formatted() else {
                     return;
-                }
+                };
+                let enabled = formatted.as_ref().is_ok_and(|formatted| formatted != text);
                 if text.trim().is_empty() {
                     return;
                 }
@@ -2461,7 +2326,7 @@ fn body_header(
                 if format.clicked() {
                     actions.push(Action::FormatBody);
                 }
-                let (status, hover) = match &json.formatted {
+                let (status, hover) = match formatted {
                     Ok(_) => (crate::theme::meta("Valid JSON").color(palette().ok), None),
                     Err(error) => {
                         let full = error.to_string();
@@ -2483,9 +2348,44 @@ fn body_header(
                 }
             });
         }
-        (*body_type != previous, toggle_focused)
+        if previous == BodyType::Json && *body_type != previous {
+            *body = crate::body_editor::State::default();
+        }
+        *body_type != previous
     })
     .inner
+}
+
+fn body_tools(ui: &mut Ui, body: &mut crate::body_editor::State, show_find: bool) {
+    icons::menu(ui, Icon::More, "More body tools", |ui| {
+        if !show_find && widgets::option(ui, false, "Find in request body").clicked() {
+            body.find.open_find();
+            ui.close();
+        }
+        if ui
+            .add_enabled_ui(body.can_collapse_all(), |ui| {
+                widgets::option(ui, false, "Collapse all")
+            })
+            .inner
+            .clicked()
+        {
+            body.collapse_all();
+            ui.close();
+        }
+        if ui
+            .add_enabled_ui(body.has_collapsed_folds(), |ui| {
+                widgets::option(ui, false, "Expand all")
+            })
+            .inner
+            .clicked()
+        {
+            body.expand_all();
+            ui.close();
+        }
+    });
+    if show_find && icons::button(ui, Icon::Search, "Find in request body", false).clicked() {
+        body.find.open_find();
+    }
 }
 
 fn response_pane(state: &mut State, ui: &mut Ui) {

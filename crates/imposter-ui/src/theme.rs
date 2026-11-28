@@ -912,16 +912,22 @@ mod tests {
     fn interface_characters() -> std::collections::BTreeSet<char> {
         let mut found = std::collections::BTreeSet::new();
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let dirs = ["src", "../imposter-core/src", "../imposter-app/src"];
-        for entry in dirs
-            .iter()
-            .flat_map(|dir| std::fs::read_dir(root.join(dir)).unwrap())
-        {
-            let source = std::fs::read_to_string(entry.unwrap().path()).unwrap();
-            for line in source.lines().filter(|l| !l.trim_start().starts_with("//")) {
-                // Odd-numbered pieces between quotes are inside literals.
-                for literal in line.split('"').skip(1).step_by(2) {
-                    found.extend(literal.chars().filter(|c| !c.is_ascii()));
+        let mut dirs = ["src", "../imposter-core/src", "../imposter-app/src"]
+            .map(|dir| root.join(dir))
+            .to_vec();
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else if path.extension().is_some_and(|ext| ext == "rs") {
+                    let source = std::fs::read_to_string(path).unwrap();
+                    for line in source.lines().filter(|l| !l.trim_start().starts_with("//")) {
+                        // Odd-numbered pieces between quotes are inside literals.
+                        for literal in line.split('"').skip(1).step_by(2) {
+                            found.extend(literal.chars().filter(|c| !c.is_ascii()));
+                        }
+                    }
                 }
             }
         }

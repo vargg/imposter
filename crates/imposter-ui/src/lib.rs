@@ -1,6 +1,7 @@
 //! egui widgets and screens for Imposter.
 
 pub mod app;
+mod body_editor;
 pub mod checks;
 pub mod dialogs;
 pub mod editor;
