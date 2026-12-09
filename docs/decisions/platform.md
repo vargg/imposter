@@ -14,6 +14,10 @@ Part of the [Imposter agent manual](../../AGENTS.md). Decisions governing native
   the release job verifies it with `codesign --verify --deep --strict`. Why: one tool and one
   config for all three OSes; a draft keeps a human between CI and users; an unsealed bundle
   is "damaged" to macOS once downloaded (the v0.1.0 draft was).
+  The Linux job stages a checksum-verified `AppRun` with mode `0755` because cargo-packager
+  0.11.8's cached copy can produce an AppImage launcher that only the owner can execute.
+  Manual release recovery checks out the existing tag with the corrected packaging workflow
+  so the draft's assets still correspond to the tagged source.
 
 - **The packaged binary is smoke-tested through the real app** (`imposter --smoke-test <url>`,
   driven by `scripts/smoke.py`): window, migrations, HTTP, history and the close sequence, with

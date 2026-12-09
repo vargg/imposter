@@ -20,15 +20,23 @@ Nothing is published until someone reviews the draft and publishes it.
 3. Commit, tag `vX.Y.Z`, push the tag.
 4. Wait for the workflow; open the draft release, check the assets, publish it.
 
+If a release needs a packaging-only fix after its tag is pushed, run the fixed **Release**
+workflow from `main` with `release_tag` set to the existing tag. It checks out the tagged
+source and attaches the tested packages to that tag's draft. A manual run with the input
+left blank builds the selected ref and uploads workflow artifacts only.
+
 ## Building locally
 
 ```sh
 cargo install cargo-packager --locked --version 0.11.8
 CI=true cargo packager -p imposter --release --formats app,dmg   # macOS
-cargo packager -p imposter --release --formats deb,appimage      # Linux
 cargo packager -p imposter --release --formats nsis              # Windows
 python3 scripts/smoke.py target/packages/Imposter.app/Contents/MacOS/imposter
 ```
+
+On Linux x86_64, use the **Package Linux installers** shell commands in the release workflow
+with `deb,appimage` as the formats. They install the verified `AppRun` with mode `0755`
+in the packager cache so users other than the builder can execute it.
 
 `CI=true` skips the Finder styling of the DMG window, which needs automation permission.
 Packages land in `target/packages/`.

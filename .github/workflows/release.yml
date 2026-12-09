@@ -6,6 +6,11 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing release tag to rebuild with this workflow
+        type: string
+        required: false
 
 permissions:
   contents: write
@@ -44,6 +49,17 @@ jobs:
       SECRET_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.sha }}
+      - name: Verify the release tag matches the source version
+        if: inputs.release_tag
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml)
+          test -n "$version"
+          test "$RELEASE_TAG" = "v$version"
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - run: cargo install cargo-packager --locked --version 0.11.8
@@ -76,7 +92,26 @@ jobs:
           path.write_text(text.replace(adhoc, f'signing-identity = "{identity}"\n'))
           EOF
 
-      - run: cargo packager -p imposter --release --formats ${{ matrix.formats }}
+      - name: Package Linux installers
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          # cargo-packager 0.11.8 downloads AppRun with mode 0764, which appimagetool rejects.
+          # It keeps a pre-existing cache entry and copies it with the current umask.
+          umask 022
+          apprun="${XDG_CACHE_HOME:-$HOME/.cache}/.cargo-packager/AppImage/AppRun-x86_64"
+          download=$(mktemp)
+          trap 'rm -f "$download"' EXIT
+          curl --fail --silent --show-error --location --retry 3 \
+            --output "$download" \
+            https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64
+          echo "f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f  $download" | sha256sum -c
+          install -D -m 0755 "$download" "$apprun"
+          cargo packager -p imposter --release --formats ${{ matrix.formats }}
+          test "$(stat -c '%a' target/packages/.cargo-packager/appimage/imposter.AppDir/AppRun)" = 755
+
+      - if: runner.os != 'Linux'
+        run: cargo packager -p imposter --release --formats ${{ matrix.formats }}
 
       # An unsealed bundle opens locally but is "damaged" once downloaded.
       - name: Verify the macOS signature
@@ -134,7 +169,7 @@ jobs:
 
   release:
     needs: package
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -144,4 +179,5 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           draft: true
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
           files: packages/*
