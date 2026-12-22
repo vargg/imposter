@@ -50,9 +50,12 @@ Part of the [Imposter agent manual](../../AGENTS.md). Decisions governing SQLite
     `imposter-app/tests/watch.rs`, which probes until the watch reports instead of
     sleeping.
   - **Batch writes are reversible through SQLite commit.** Cooperative readers share the
-    project lock. Writers validate touched paths, stage replacements, and keep original
-    bytes and a manifest in `.imposter-recovery/` while publishing. On failure they undo
-    published operations in reverse and keep any competing edit detected during rollback.
+    project lock. If a directory occupies the lock path, it blocks writers while readers can
+    still open the collection. This keeps legacy production environments visible and protected
+    when the desktop cannot save their upgrade. Writers validate touched paths, stage
+    replacements, and keep original bytes and a manifest in `.imposter-recovery/` while
+    publishing. On failure they undo published operations in reverse and keep any competing
+    edit detected during rollback.
     Existing recovery files block readers and writers so an incomplete folder cannot become
     the next snapshot. Old schema migrations use the same file transaction. Why: one failed
     removal used to leave the source and destination with the same ID. Enforced by

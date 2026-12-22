@@ -49,6 +49,11 @@ pub(super) fn read<T>(root: &Path, load: impl Fn() -> io::Result<T>) -> io::Resu
 }
 
 fn open_lock(path: &Path) -> io::Result<Option<File>> {
+    // A directory prevents writers from opening the lock file. Readers can still
+    // load the collection, including on Windows where opening a directory fails.
+    if fs::metadata(path).is_ok_and(|metadata| metadata.is_dir()) {
+        return Ok(None);
+    }
     match File::open(path) {
         Ok(file) => Ok(Some(file)),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
@@ -338,5 +343,22 @@ fn remove_empty_parents(root: &Path, file: &Path) {
         if fs::remove_dir(dir).is_err() {
             break;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_directory_at_the_lock_path_blocks_writers_but_not_readers() {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        let lock_path = root.join(LOCK);
+        fs::create_dir(&lock_path).unwrap();
+
+        assert!(lock(root).is_err());
+        assert!(open_lock(&lock_path).unwrap().is_none());
+        assert_eq!(read(root, || Ok("readable")).unwrap(), "readable");
     }
 }
