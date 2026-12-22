@@ -11,6 +11,7 @@ use crate::check::Verdict;
 use crate::execution::{ExecutionRecord, Response};
 use crate::model::{Auth, RequestTemplate};
 use crate::settings::AppSettings;
+use crate::url;
 
 /// What stands in for a removed value.
 pub const MARK: &str = "«redacted»";
@@ -203,6 +204,13 @@ impl Redactor {
             *value = self.known(value);
         }
         self.bytes(&mut response.body);
+        if let Some(stream) = &mut response.stream {
+            for event in &mut stream.events {
+                event.event = self.known(&event.event);
+                event.id = self.known(&event.id);
+                event.data = self.known(&event.data);
+            }
+        }
         response.reason = self.known(&response.reason);
         for result in &mut response.checks {
             result.check.expected = self.known(&result.check.expected);
@@ -280,6 +288,204 @@ impl Redactor {
             _ => {}
         }
     }
+}
+
+/// Sanitize a persisted History record, including credentials known from their field even
+/// when the original input was an ordinary variable.
+pub fn history(record: &mut ExecutionRecord, secrets: &[String]) {
+    let mut redactor = Redactor::default();
+    for secret in secrets {
+        remember(&mut redactor, secret);
+    }
+    mask_credentials(&mut record.template.template, &mut redactor, true);
+    mask_credentials(&mut record.resolved.template, &mut redactor, false);
+    mask(&mut redactor, &mut record.settings.password, false);
+    mask_userinfo(&mut redactor, &mut record.settings.proxy_url, false);
+    for identity in &mut record.settings.host_identities {
+        mask(&mut redactor, &mut identity.password, false);
+    }
+    for (name, value) in &mut record.response.headers {
+        mask_header(&mut redactor, name, value, false);
+    }
+    for cookie in &record.response.set_cookies {
+        remember_cookie(&mut redactor, &cookie.header, true);
+    }
+    for (request, definition) in [(&mut record.template, true), (&mut record.resolved, false)] {
+        let mut scrub = |text: &mut String| {
+            if !definition {
+                *text = redactor.known(text);
+                return;
+            }
+            // References in a restored template must keep their original names.
+            let mut cleaned = String::new();
+            let mut start = 0;
+            for placeholder in crate::variables::placeholders(text) {
+                cleaned.push_str(&redactor.known(&text[start..placeholder.range.start]));
+                cleaned.push_str(&text[placeholder.range.clone()]);
+                start = placeholder.range.end;
+            }
+            cleaned.push_str(&redactor.known(&text[start..]));
+            *text = cleaned;
+        };
+        let _ = crate::variables::visit_texts(&mut request.template, &mut scrub);
+        for value in request.collection_variables_snapshot.values_mut() {
+            scrub(value);
+        }
+        scrub(&mut request.template.scripts.before);
+        scrub(&mut request.template.scripts.after);
+        for check in &mut request.template.checks {
+            scrub(&mut check.expected);
+        }
+    }
+    redactor.response(&mut record.response);
+}
+
+fn remember(redactor: &mut Redactor, value: &str) {
+    if value != MARK && value.chars().count() >= MIN_SECRET {
+        redactor.secret(value);
+    }
+}
+
+fn mask(redactor: &mut Redactor, value: &mut String, definition: bool) {
+    if !definition || crate::variables::placeholders(value).is_empty() {
+        remember(redactor, value);
+    }
+    if definition {
+        *value = shown(value);
+    } else if !value.is_empty() {
+        MARK.clone_into(value);
+    }
+}
+
+fn remember_cookie(redactor: &mut Redactor, value: &str, set: bool) {
+    let first = if set {
+        value.split(';').next().unwrap_or_default()
+    } else {
+        value
+    };
+    for pair in first.split(';') {
+        if let Some((_, value)) = pair.trim().split_once('=') {
+            remember(redactor, value);
+        }
+    }
+}
+
+fn mask_header(redactor: &mut Redactor, name: &str, value: &mut String, definition: bool) {
+    let name = name.to_ascii_lowercase();
+    if definition && name == "cookie" {
+        *value = value
+            .split(';')
+            .map(|pair| {
+                let Some((name, value)) = pair.trim().split_once('=') else {
+                    return shown(pair.trim());
+                };
+                let mut value = value.trim().to_owned();
+                mask(redactor, &mut value, true);
+                format!("{name}={value}")
+            })
+            .collect::<Vec<_>>()
+            .join("; ");
+        return;
+    }
+    if SECRET_HEADERS.contains(&name.as_str()) {
+        if !definition || crate::variables::placeholders(value).is_empty() {
+            match name.as_str() {
+                "cookie" | "set-cookie" => remember_cookie(redactor, value, name == "set-cookie"),
+                _ => {
+                    if let Some((_, credential)) = value.split_once(' ') {
+                        remember(redactor, credential);
+                    }
+                }
+            }
+        }
+        mask(redactor, value, definition);
+    }
+}
+
+fn mask_userinfo(redactor: &mut Redactor, address: &mut String, definition: bool) {
+    let mut parts = url::split(address);
+    if let Some((userinfo, host)) = parts.netloc.rsplit_once('@') {
+        let credential = userinfo
+            .splitn(2, ':')
+            .map(|value| {
+                let mut encoded = value.to_owned();
+                if !definition || crate::variables::placeholders(value).is_empty() {
+                    remember(redactor, &url::unquote_plus(&value.replace('+', "%2B")));
+                }
+                mask(redactor, &mut encoded, definition);
+                encoded
+            })
+            .collect::<Vec<_>>()
+            .join(":");
+        parts.netloc = format!("{credential}@{host}");
+        *address = url::join_with_fragment(&parts);
+    }
+}
+
+fn mask_credentials(template: &mut RequestTemplate, redactor: &mut Redactor, definition: bool) {
+    for credentials in [&mut template.auth.basic, &mut template.auth.digest]
+        .into_iter()
+        .flatten()
+    {
+        let pair = format!("{}:{}", credentials.username, credentials.password);
+        if !credentials.password.is_empty()
+            && (!definition || crate::variables::placeholders(&pair).is_empty())
+        {
+            remember(redactor, &pair);
+        }
+        mask(redactor, &mut credentials.password, definition);
+    }
+    if let Some(bearer) = &mut template.auth.bearer_token {
+        mask(redactor, &mut bearer.token, definition);
+    }
+    if let Some(key) = &mut template.auth.api_key {
+        mask(redactor, &mut key.value, definition);
+    }
+    if let Some(oauth) = &mut template.auth.oauth2 {
+        mask(redactor, &mut oauth.client_secret, definition);
+        mask_userinfo(redactor, &mut oauth.token_url, definition);
+        mask_userinfo(redactor, &mut oauth.auth_url, definition);
+    }
+    if let Some(password) = &mut template.options.password {
+        mask(redactor, password, definition);
+    }
+    if let Some(proxy) = &mut template.options.proxy_url {
+        mask_userinfo(redactor, proxy, definition);
+    }
+    mask_userinfo(redactor, &mut template.url, definition);
+    for row in &mut template.headers {
+        mask_header(redactor, &row.name, &mut row.value, definition);
+    }
+    for row in &mut template.cookies {
+        mask(redactor, &mut row.value, definition);
+    }
+}
+
+/// A restored draft must have its omitted credentials filled before it reaches the wire.
+pub fn needs_credentials(template: &RequestTemplate) -> bool {
+    let masked = |value: &str| value.contains(MARK);
+    let auth = match template.auth.active() {
+        Ok(Some(Auth::Basic(credentials) | Auth::Digest(credentials))) => {
+            masked(&credentials.password)
+        }
+        Ok(Some(Auth::Bearer(token))) => masked(&token.token),
+        Ok(Some(Auth::ApiKey(key))) => masked(&key.value),
+        Ok(Some(Auth::OAuth2(oauth))) => masked(&oauth.client_secret) || masked(&oauth.token_url),
+        _ => false,
+    };
+    auth || masked(&template.url)
+        || template.options.password.as_deref().is_some_and(masked)
+        || template.options.proxy_url.as_deref().is_some_and(masked)
+        || template
+            .headers
+            .iter()
+            .filter(|row| row.is_sent())
+            .any(|row| masked(&row.value))
+        || template
+            .cookies
+            .iter()
+            .filter(|row| row.is_sent())
+            .any(|row| masked(&row.value))
 }
 
 #[cfg(test)]

@@ -867,7 +867,11 @@ fn response_tools_share_the_tab_row_with_copy_at_the_right() {
         (egui::Vec2::from(MIN_WINDOW), Orientation::Stacked),
         (egui::vec2(1500.0, 850.0), Orientation::SideBySide),
     ] {
-        app.harness.state_mut().state.layout.orientation = orientation;
+        app.harness
+            .state_mut()
+            .state
+            .layout
+            .choose_orientation(orientation);
         app.harness.set_size(size);
         app.harness.run_steps(2);
         for (tab, copy_label, copied) in [
@@ -1108,7 +1112,11 @@ fn long_request_names_are_single_line_and_available_on_hover() {
     open(&mut app, &format!("GET {title}"));
     app.harness.set_size(egui::Vec2::from(MIN_WINDOW));
     for orientation in [Orientation::SideBySide, Orientation::Stacked] {
-        app.harness.state_mut().state.layout.orientation = orientation;
+        app.harness
+            .state_mut()
+            .state
+            .layout
+            .choose_orientation(orientation);
         app.harness.run_steps(2);
         let rect = app.harness.get_by_label(&format!("GET {title}")).rect();
         assert!(rect.height() <= 32.0, "{rect:?}");
@@ -1239,5 +1247,26 @@ fn duplication_of_closed_requests_and_failures_preserve_the_editor() {
             .editor
             .name(),
         "Closed (copy)"
+    );
+}
+
+#[test]
+fn narrow_layout_is_automatic_until_the_layout_is_chosen_explicitly() {
+    let mut app = start_with(|store| {
+        collection(store, "API");
+    });
+    app.harness.set_size(egui::Vec2::from(MIN_WINDOW));
+    app.harness.run_steps(2);
+    assert_eq!(
+        app.harness.state().state.layout.orientation,
+        Orientation::Stacked
+    );
+    // Even choosing the currently suggested layout pins it.
+    click(&mut app.harness, "Stack request and response");
+    app.harness.set_size(egui::vec2(1500.0, 850.0));
+    app.harness.run_steps(2);
+    assert_eq!(
+        app.harness.state().state.layout.orientation,
+        Orientation::Stacked
     );
 }

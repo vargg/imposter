@@ -288,15 +288,12 @@ Part of the [Imposter agent manual](../../AGENTS.md). Decisions governing egui/e
   `every_screen_has_one_toolbar_above_its_content_and_the_status_bar_is_status_only`, and
   the layout lint.
 
-- **The layout is a user-controlled switch**, side by side or stacked. The Requests
-  toolbar's two layout buttons, the command palette and the keyboard shortcut change it.
-  The current layout's button is selected. A single button showing the other layout's
-  icon read as the current state, and a width-driven choice made the manual switch seem
-  broken. The window can shrink to 720×480 (`MIN_WINDOW`; 1000×650 took more than half
-  a laptop screen), so narrow panes adapt without wrapping single-line fields or button
-  labels. Truncated labels show their full text on hover. The toolbar's sidebar toggle
-  is separated from the layout buttons and named for its action (Hide or Show
-  Collections). Its neutral state distinguishes it from the layout choices (Q4).
+- **The request layout adapts until the user chooses one.** A profile without a chosen layout
+  starts stacked below 960 logical points and side by side at wider sizes. Either toolbar
+  button or the command palette pins the choice across resizes and restarts. Saved layouts
+  from earlier versions are explicit choices. Why: the narrow side-by-side layout hid
+  common request tabs, and an automatic switch after a manual choice made the control seem
+  broken. Checked by `imposter-ui/tests/editing.rs`.
 
 - **Request, response and Variables content share the window background.** The request
   and response panes use 8-point inner padding and share a 1-point control-edge divider
@@ -327,9 +324,15 @@ Part of the [Imposter agent manual](../../AGENTS.md). Decisions governing egui/e
   Its preferred width returns when space allows.
   Checked by `imposter-ui/tests/fit.rs`.
 
+- **Find routes to the focused pane first.** A focused editor, viewer or collection filter
+  gets Cmd/Ctrl+F when the pointer is elsewhere. Otherwise the hovered pane gets it, followed
+  by the last visible searchable pane. Modal dialogs keep workspace Find inactive. Why:
+  typing in one pane should not open Find in another. Enforced by `imposter-ui/tests/shortcuts.rs`.
+
 - **Rows of tabs, tools and status stay one row high; what does not fit goes into a menu.**
   - **Request tabs** (`widgets::tab_strip`) start with Body, Auth, Query and Headers.
-    Cookies, Settings, Docs, Tests, Captures and Scripts live under "More". The selected
+    Cookies, Settings, Docs, Tests, Captures and Scripts live under "More". The button uses
+    a named chevron if its caption would crowd out the selected tab. The selected
     menu tab joins the strip after the primaries until another tab is selected. Narrow
     panes can move primary tabs into More to keep the selected tab visible. The ten tabs
     used to jump between the strip and the menu as the width changed. The four primaries
@@ -1032,7 +1035,7 @@ Part of the [Imposter agent manual](../../AGENTS.md). Decisions governing egui/e
 
 - **History has one detail header and one tab row.** The header puts the method, URL
   with full hover text, status badge, time, size and check counts beside Restore as draft
-  and the Copy as curl icon. The Body, Headers, Tests, Request body and Request headers
+  and the Copy redacted cURL icon. The Body, Headers, Tests, Request body and Request headers
   tabs share one row with the active viewer's tools. Event streams keep their Events tab,
   and tabs that need more room move into the row's overflow menu. This combines the two
   levels of summaries and navigation that made it hard to see which detail was active.

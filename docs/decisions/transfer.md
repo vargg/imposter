@@ -88,7 +88,7 @@ Part of the [Imposter agent manual](../../AGENTS.md). Decisions governing file f
   cURL" and hand-written commands use, reports others as warnings, and always opens the result
   as an unsaved draft. Copy as curl writes what Send would send now (variables resolved, auth
   headers built, settings as `-L`/`-k`/`--proxy`/TLS options), secrets included, only on
-  explicit request; History copies what was recorded. Why: commands must run as pasted, and
+  explicit request. History copies a redacted command. Why: commands must run as pasted, and
   a generated command must parse back to the same prepared request
   (`imposter-core/tests/curl.rs`).
 
@@ -99,8 +99,11 @@ Part of the [Imposter agent manual](../../AGENTS.md). Decisions governing file f
   consent (generating removes nothing a request did). One request per operation; the first
   tag is its folder, in declared tag order; the first server goes into a `baseUrl` collection
   variable (other servers are listed in a warning). Path parameters become variables, defined
-  only when the document gives a value: an empty one would send `DELETE /pets/` instead of
-  stopping on the unresolved variable. Optional parameters are imported disabled. Secrets are
+  only when the document gives a nonempty value. Conflicting examples, missing examples
+  among otherwise shared parameters, and names used by server or auth variables get
+  operation-specific names and review notes. Why: sharing the first example could direct
+  another operation to the wrong resource. One generated status check accepts the documented
+  2xx codes or the whole class when `2XX` is declared. Optional parameters are imported disabled. Secrets are
   empty collection variables (`token`, `username`/`password`, the API key scheme's name,
   `client_id`/`client_secret`); an OAuth scheme with a client credentials flow becomes
   OAuth 2.0 auth with the scopes the operation asks for, and other flows send `{{token}}`

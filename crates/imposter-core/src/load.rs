@@ -145,10 +145,19 @@ pub struct Sample {
 }
 
 impl Sample {
-    /// Whether it counts as an error: a transport error, or a response failing a check,
-    /// as JMeter counts a failed assertion.
+    /// Each request contributes at most once to the unsuccessful rate.
     pub const fn is_error(&self) -> bool {
-        matches!(self.outcome, SampleOutcome::Error(_)) || self.checks.failed > 0
+        self.is_http_error()
+            || matches!(self.outcome, SampleOutcome::Error(_))
+            || self.checks.failed > 0
+    }
+
+    const fn is_http_error(&self) -> bool {
+        matches!(self.outcome, SampleOutcome::Status(400..=599))
+    }
+
+    fn has_check_or_script_failure(&self) -> bool {
+        self.checks.failed > 0 || matches!(self.outcome, SampleOutcome::Error("ScriptError"))
     }
 }
 
@@ -187,8 +196,11 @@ pub struct Summary {
     pub per_second: f64,
     pub bytes: u64,
     pub bytes_per_second: f64,
-    /// Transport errors and responses failing a check.
+    /// Requests with any failure. The categories can overlap.
     pub errors: u64,
+    pub http_errors: u64,
+    pub incomplete: u64,
+    pub assertion_failures: u64,
     pub total: Option<Latency>,
     pub first_byte: Option<Latency>,
     /// `ab`'s table: the time within which each percentage of responses was served.
@@ -235,6 +247,12 @@ impl Summary {
             bytes,
             bytes_per_second: rate(bytes),
             errors: samples.iter().filter(|s| s.is_error()).count() as u64,
+            http_errors: samples.iter().filter(|s| s.is_http_error()).count() as u64,
+            incomplete: error_kinds.values().sum(),
+            assertion_failures: samples
+                .iter()
+                .filter(|s| s.has_check_or_script_failure())
+                .count() as u64,
             total: latency(&totals),
             first_byte: latency(&first_bytes),
             served_within: if totals.is_empty() {
@@ -394,8 +412,8 @@ mod tests {
     }
 
     #[test]
-    fn errors_count_transport_failures_and_failed_checks() {
-        let mut failing = response(10, 200);
+    fn unsuccessful_requests_include_http_errors_and_count_each_request_once() {
+        let mut failing = response(10, 503);
         failing.checks = CheckTally {
             passed: 1,
             failed: 1,
@@ -411,9 +429,12 @@ mod tests {
         let samples = [response(10, 200), response(20, 503), failing, refused];
         let summary = Summary::from_samples(&samples, Duration::from_secs(1));
         assert_eq!(summary.completed, 4);
-        assert_eq!(summary.errors, 2);
-        assert!((summary.error_rate() - 0.5).abs() < 1e-9);
-        assert_eq!(summary.statuses, BTreeMap::from([(200, 2), (503, 1)]));
+        assert_eq!(summary.errors, 3);
+        assert_eq!(summary.http_errors, 2);
+        assert_eq!(summary.incomplete, 1);
+        assert_eq!(summary.assertion_failures, 1);
+        assert!((summary.error_rate() - 0.75).abs() < 1e-9);
+        assert_eq!(summary.statuses, BTreeMap::from([(200, 1), (503, 2)]));
         assert_eq!(summary.error_kinds, BTreeMap::from([("ConnectError", 1)]));
         assert_eq!(summary.checks.failed, 1);
         assert_eq!(

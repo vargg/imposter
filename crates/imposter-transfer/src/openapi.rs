@@ -2,7 +2,7 @@
 //! a new collection. Generating loses nothing a request already did, so every gap is a
 //! warning and no consent is needed.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use imposter_core::check::{Check, Op};
 use imposter_core::model::{
@@ -79,28 +79,30 @@ pub fn decode(data: &Value) -> Result<(NativeDocument, Vec<String>), OpenApiErro
     let mut walk = Walk::new(data);
     let base = walk.root_server();
     walk.variables.insert(BASE_URL.to_owned(), base);
-    let mut tagged: IndexMap<String, Vec<RequestTemplate>> = IndexMap::new();
-    let mut untagged = Vec::new();
+    let mut operations = Vec::new();
     for (path, item) in data
         .get("paths")
         .and_then(Value::as_object)
         .into_iter()
         .flatten()
     {
-        for (tag, request) in walk.path_item(path, item) {
-            match tag {
-                Some(tag) => tagged.entry(tag).or_default().push(request),
-                None => untagged.push(request),
-            }
-        }
+        operations.extend(walk.path_item(path, item));
     }
-    if tagged.is_empty() && untagged.is_empty() {
+    if operations.is_empty() {
         return Err(OpenApiError::NoOperations);
     }
     if data.get("webhooks").is_some_and(truthy) {
         walk.warn("Webhooks are not imported".to_owned());
     }
-    walk.missing_path_values();
+    walk.bind_paths(&mut operations);
+    let mut tagged: IndexMap<String, Vec<RequestTemplate>> = IndexMap::new();
+    let mut untagged = Vec::new();
+    for Operation { tag, request, .. } in operations {
+        match tag {
+            Some(tag) => tagged.entry(tag).or_default().push(request),
+            None => untagged.push(request),
+        }
+    }
     let info = data.get("info");
     let name = collection_name(info);
     let folders = folders(data, tagged);
@@ -228,44 +230,54 @@ fn field_text(value: &Value) -> String {
     }
 }
 
-/// `/pets/{petId}` becomes `/pets/{{petId}}`, and the names it contains.
-/// A status check for the lowest documented success code (`2XX` ranges check the class).
-/// Operations that document no success get none: guessing would fail every send.
+/// Operations that document no success get no check.
 fn success_check(responses: Option<&Value>) -> Option<Check> {
-    let codes = responses?.as_object()?.keys();
-    let mut best: Option<(u16, String)> = None;
-    for code in codes {
-        let code = code.trim();
-        let rank = match code.parse::<u16>() {
-            Ok(status) if (200..300).contains(&status) => (status, status.to_string()),
-            _ if code.eq_ignore_ascii_case("2XX") => (299, "2xx".to_owned()),
-            _ => continue,
-        };
-        if best.as_ref().is_none_or(|(status, _)| rank.0 < *status) {
-            best = Some(rank);
+    let mut statuses = BTreeSet::new();
+    for code in responses?.as_object()?.keys().map(|code| code.trim()) {
+        if code.eq_ignore_ascii_case("2XX") {
+            return Some(Check::new(Selector::Status, Op::Equals, "2xx"));
+        }
+        if let Ok(status @ 200..=299) = code.parse::<u16>() {
+            statuses.insert(status.to_string());
         }
     }
-    best.map(|(_, expected)| Check::new(Selector::Status, Op::Equals, expected))
+    match statuses.len() {
+        0 => None,
+        1 => statuses
+            .pop_first()
+            .map(|status| Check::new(Selector::Status, Op::Equals, status)),
+        _ => {
+            let choices = statuses.into_iter().collect::<Vec<_>>().join("|");
+            Some(Check::new(
+                Selector::Status,
+                Op::Matches,
+                format!("^(?:{choices})$"),
+            ))
+        }
+    }
 }
 
-fn path_template(path: &str) -> (String, Vec<String>) {
-    let mut out = String::with_capacity(path.len() + 8);
-    let mut names = Vec::new();
-    let mut rest = path;
-    while let Some(open) = rest.find('{') {
-        let Some(close) = rest[open..].find('}').map(|c| open + c) else {
-            break;
-        };
-        out.push_str(&rest[..open]);
-        let name = &rest[open + 1..close];
+fn path_names(mut path: &str) -> impl Iterator<Item = (&str, &str)> {
+    std::iter::from_fn(move || {
+        let (literal, tail) = path.split_once('{')?;
+        let (name, rest) = tail.split_once('}')?;
+        path = rest;
+        Some((literal, name))
+    })
+}
+
+fn path_template(path: &str, names: &IndexMap<String, String>) -> String {
+    let mut out = String::new();
+    let mut consumed = 0;
+    for (literal, name) in path_names(path) {
+        out.push_str(literal);
         out.push_str("{{");
-        out.push_str(name);
+        out.push_str(names.get(name).map_or(name, String::as_str));
         out.push_str("}}");
-        names.push(name.to_owned());
-        rest = &rest[close + 1..];
+        consumed += literal.len() + name.len() + 2;
     }
-    out.push_str(rest);
-    (out, names)
+    out.push_str(&path[consumed..]);
+    out
 }
 
 /// What kind of body a media type becomes.
@@ -325,13 +337,18 @@ enum Credential {
     Cookie(String, String),
 }
 
+struct Operation<'a> {
+    tag: Option<String>,
+    request: RequestTemplate,
+    path: &'a str,
+    examples: IndexMap<String, Option<String>>,
+}
+
 struct Walk<'a> {
     root: &'a Value,
     warnings: Vec<String>,
     seen: HashSet<String>,
     variables: Variables,
-    /// Path parameters with no example, which stay undefined so a send stops on them.
-    missing: Vec<String>,
     location: String,
 }
 
@@ -342,7 +359,6 @@ impl<'a> Walk<'a> {
             warnings: Vec::new(),
             seen: HashSet::new(),
             variables: Variables::new(),
-            missing: Vec::new(),
             location: String::new(),
         }
     }
@@ -427,7 +443,7 @@ impl<'a> Walk<'a> {
     }
 
     /// Every operation of a path item, with the tag that names its folder.
-    fn path_item(&mut self, path: &str, item: &'a Value) -> Vec<(Option<String>, RequestTemplate)> {
+    fn path_item(&mut self, path: &'a str, item: &'a Value) -> Vec<Operation<'a>> {
         path.clone_into(&mut self.location);
         let Some(item) = self.resolve(item).and_then(Value::as_object) else {
             return Vec::new();
@@ -476,11 +492,11 @@ impl<'a> Walk<'a> {
     fn operation(
         &mut self,
         method: &str,
-        path: &str,
+        path: &'a str,
         operation: &'a Map<String, Value>,
         shared: Option<&'a Value>,
         prefix: Option<String>,
-    ) -> (Option<String>, RequestTemplate) {
+    ) -> Operation<'a> {
         let summary = text(operation.get("summary"));
         let summary = summary.lines().next().unwrap_or_default().trim();
         let name = if summary.is_empty() {
@@ -501,20 +517,24 @@ impl<'a> Walk<'a> {
                 format!("Deprecated.\n\n{description}")
             };
         }
-        let (template, names) = path_template(path);
         let prefix = prefix.unwrap_or_else(|| format!("{{{{{BASE_URL}}}}}"));
         let mut request = RequestTemplate {
             name,
             description,
             method: method.to_owned(),
-            url: format!("{prefix}{template}"),
+            url: prefix,
             body_type: BodyType::None,
             ..RequestTemplate::default()
         };
-        self.parameters(shared, operation.get("parameters"), &mut request);
-        for name in names {
-            self.path_value(&name, None);
-        }
+        let mut examples = path_names(path)
+            .map(|(_, name)| (name.to_owned(), None))
+            .collect();
+        self.parameters(
+            shared,
+            operation.get("parameters"),
+            &mut request,
+            &mut examples,
+        );
         let security = operation
             .get("security")
             .or_else(|| self.root.get("security"));
@@ -533,7 +553,12 @@ impl<'a> Walk<'a> {
             .and_then(|tags| tags.first())
             .map(|tag| text(Some(tag)))
             .filter(|tag| !tag.is_empty());
-        (tag, request)
+        Operation {
+            tag,
+            request,
+            path,
+            examples,
+        }
     }
 
     /// Path-level parameters, replaced by operation parameters with the same name and place.
@@ -542,6 +567,7 @@ impl<'a> Walk<'a> {
         shared: Option<&'a Value>,
         own: Option<&'a Value>,
         request: &mut RequestTemplate,
+        examples: &mut IndexMap<String, Option<String>>,
     ) {
         let mut merged: IndexMap<(String, String), &'a Map<String, Value>> = IndexMap::new();
         for list in [shared, own] {
@@ -559,7 +585,11 @@ impl<'a> Walk<'a> {
             let required = parameter.get("required").is_some_and(truthy);
             let example = self.parameter_example(parameter);
             match place.as_str() {
-                "path" => self.path_value(&name, example.as_ref()),
+                "path" => {
+                    if let Some(value) = examples.get_mut(&name) {
+                        *value = example.as_ref().map(simple).filter(|text| !text.is_empty());
+                    }
+                }
                 "query" => request.queries.extend(query_items(
                     &name,
                     parameter,
@@ -585,29 +615,55 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// Path parameters become collection variables, defined only when the document gives a
-    /// value: an empty one would send `DELETE /pets/` instead of stopping on the variable.
-    fn path_value(&mut self, name: &str, example: Option<&Value>) {
-        match example {
-            Some(value) => {
-                self.define(name, &simple(value));
-                self.missing.retain(|missing| missing != name);
+    /// Decide names only after seeing every operation and its generated auth variables.
+    fn bind_paths(&mut self, operations: &mut [Operation<'_>]) {
+        let mut shared = IndexMap::new();
+        let mut conflicts = HashSet::new();
+        for operation in &*operations {
+            for (name, value) in &operation.examples {
+                let first = shared.entry(name.clone()).or_insert_with(|| value.clone());
+                if first != value || self.variables.contains_key(name) {
+                    conflicts.insert(name.clone());
+                }
             }
-            None if !self.variables.contains_key(name)
-                && !self.missing.iter().any(|m| m == name) =>
-            {
-                self.missing.push(name.to_owned());
-            }
-            None => {}
         }
-    }
-
-    fn missing_path_values(&mut self) {
-        if !self.missing.is_empty() {
-            let names = self.missing.join(", ");
-            self.warn(format!(
-                "Path parameters without an example need collection variables before sending: {names}"
-            ));
+        let mut reserved: HashSet<String> = self
+            .variables
+            .keys()
+            .chain(shared.keys())
+            .cloned()
+            .collect();
+        for (index, operation) in operations.iter_mut().enumerate() {
+            let mut names = IndexMap::new();
+            for (name, value) in &operation.examples {
+                let alias = if conflicts.contains(name) {
+                    let base = format!("openapi_{}_{name}", index + 1);
+                    let alias = std::iter::once(base.clone())
+                        .chain((2..=reserved.len() + 2).map(|suffix| format!("{base}_{suffix}")))
+                        .find(|candidate| reserved.insert(candidate.clone()))
+                        .expect("there is a free suffix beyond the finite set of reserved names");
+                    self.warn(format!(
+                        "{} {}: path parameter {name:?} uses {alias:?}",
+                        operation.request.method, operation.path
+                    ));
+                    alias
+                } else {
+                    name.clone()
+                };
+                if let Some(value) = value {
+                    self.define(&alias, value);
+                } else {
+                    self.warn(format!(
+                        "{} {}: set {alias:?} before sending",
+                        operation.request.method, operation.path
+                    ));
+                }
+                names.insert(name.clone(), alias);
+            }
+            operation
+                .request
+                .url
+                .push_str(&path_template(operation.path, &names));
         }
     }
 
@@ -1287,13 +1343,10 @@ mod tests {
     #[test]
     fn path_templates_become_variables() {
         assert_eq!(
-            path_template("/a/{x}/b/{y-z}.json"),
-            (
-                "/a/{{x}}/b/{{y-z}}.json".to_owned(),
-                vec!["x".to_owned(), "y-z".to_owned()]
-            )
+            path_template("/a/{x}/b/{y-z}.json", &IndexMap::new()),
+            "/a/{{x}}/b/{{y-z}}.json"
         );
-        assert_eq!(path_template("/open{"), ("/open{".to_owned(), Vec::new()));
+        assert_eq!(path_template("/open{", &IndexMap::new()), "/open{");
     }
 
     #[test]

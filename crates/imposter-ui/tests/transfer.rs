@@ -202,9 +202,9 @@ fn an_openapi_yaml_file_skips_companions_and_opens_as_requests() {
     // Two tagged folders hold six of the eight operations.
     app.harness
         .get_by_label("Creates Pet Store: 8 requests in 2 folders");
-    app.harness.get_by_label(
-        "Path parameters without an example need collection variables before sending: ownerId",
-    );
+    click(&mut app.harness, "8 notes");
+    app.harness
+        .get_by_label("POST /owners/{ownerId}/documents: set \"ownerId\" before sending");
     assert!(import_button_enabled(&app), "generating needs no consent");
     click_button(&mut app.harness, "Import");
     settle(&mut app.harness);

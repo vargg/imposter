@@ -204,7 +204,7 @@ pub const ALL: &[Shortcut] = &[
     Shortcut {
         keys: &[FIND],
         command: Command::Find,
-        description: "Find in the viewer under the pointer",
+        description: "Find in the focused pane or the pane under the pointer",
         group: Group::View,
     },
     Shortcut {
@@ -276,6 +276,61 @@ pub(crate) fn text_field_focused(ctx: &egui::Context) -> bool {
     // Any focused widget wants the keyboard in egui's terms; only text fields keep an edit state.
     ctx.memory(egui::Memory::focused)
         .is_some_and(|id| egui::TextEdit::load_state(ctx, id).is_some())
+}
+
+const FIND_ROUTING: &str = "find routing";
+
+#[derive(Clone, Default)]
+struct FindRouting {
+    screen: Option<Screen>,
+    areas: Vec<(egui::Id, egui::Rect)>,
+    requested: Option<egui::Id>,
+}
+
+/// Resolve once, before the first pane can consume the shortcut. Geometry from the
+/// previous frame lets a focused pane win even when it draws after the hovered pane.
+pub(crate) fn begin_find(ctx: &egui::Context, screen: Screen, enabled: bool) {
+    let mut routing = ctx.data_mut(|data| {
+        data.remove_temp::<FindRouting>(egui::Id::unique(FIND_ROUTING))
+            .unwrap_or_default()
+    });
+    routing.requested = None;
+    if enabled
+        && routing.screen == Some(screen)
+        && !routing.areas.is_empty()
+        && ctx.input_mut(|i| i.consume_shortcut(&FIND))
+    {
+        let focused = ctx
+            .memory(egui::Memory::focused)
+            .and_then(|id| ctx.read_response(id))
+            .map(|response| response.rect.center());
+        let area_at = |point| {
+            routing
+                .areas
+                .iter()
+                .rev()
+                .find(|(_, area)| area.contains(point))
+        };
+        routing.requested = focused
+            .and_then(area_at)
+            .or_else(|| ctx.pointer_hover_pos().and_then(area_at))
+            .or_else(|| routing.areas.last())
+            .map(|(id, _)| *id);
+    }
+    routing.areas.clear();
+    routing.screen = enabled.then_some(screen);
+    ctx.data_mut(|data| data.insert_temp(egui::Id::unique(FIND_ROUTING), routing));
+}
+
+pub(crate) fn find_in(ui: &egui::Ui, label: &str, area: egui::Rect) -> bool {
+    let id = ui.make_persistent_id(("find target", label));
+    ui.ctx().data_mut(|data| {
+        let routing = data.get_temp_mut_or_default::<FindRouting>(egui::Id::unique(FIND_ROUTING));
+        if routing.screen.is_some() {
+            routing.areas.push((id, area.intersect(ui.clip_rect())));
+        }
+        routing.requested == Some(id)
+    })
 }
 
 /// The app-owned shortcuts pressed this frame, consumed most specific first.

@@ -500,6 +500,11 @@ fn checks_stack_in_a_narrow_pane() {
         Check::new(Selector::Json("$.name".into()), Op::Equals, "Ann"),
     ]);
     let app = &mut fixture.app;
+    app.harness
+        .state_mut()
+        .state
+        .layout
+        .choose_orientation(imposter_ui::layout::Orientation::SideBySide);
     app.harness.set_size(imposter_ui::layout::MIN_WINDOW.into());
     tests_tab(app);
     // What to read, its path, the operator and the expected value, each on its own line,

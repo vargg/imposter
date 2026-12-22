@@ -454,7 +454,18 @@ async fn openapi_files_import_as_one_new_collection_without_consent() {
     assert_eq!(preview.collection_name, "Pet Store");
     assert_eq!(preview.environment_names, Vec::<String>::new());
     assert!(!preview.requires_removal, "generating loses nothing");
-    assert_eq!(preview.warnings.len(), 3, "{:?}", preview.warnings);
+    assert!(
+        preview
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("DELETE /pets/{petId}: set \"openapi_4_petId\""))
+    );
+    assert!(
+        preview
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("POST /owners/{ownerId}/documents: set \"ownerId\""))
+    );
     let first = import(&store.handle(), preview, false).await.unwrap();
 
     let again = read_preview(&store.handle(), path.clone(), Vec::new())
@@ -509,6 +520,11 @@ async fn imported_openapi_requests_send_once_their_variables_are_set() {
             .unwrap()
             .clone()
     };
+    assert!(matches!(
+        resolve_template(&by_name("Delete a pet"), &values),
+        Err(ResolveError::Unresolved(names)) if names.iter().eq(["openapi_4_petId"])
+    ));
+    values.insert("openapi_4_petId".into(), "24".into());
     let sent =
         |name: &str| prepare(&resolve_template(&by_name(name), &values).unwrap(), true).unwrap();
 
@@ -518,7 +534,7 @@ async fn imported_openapi_requests_send_once_their_variables_are_set() {
     assert_eq!(list.headers, [("X-API-Key".to_owned(), "k".to_owned())]);
 
     let delete = sent("Delete a pet");
-    assert_eq!(delete.url, "https://eu.pets.example/v1/pets/42");
+    assert_eq!(delete.url, "https://eu.pets.example/v1/pets/24");
     assert_eq!(
         delete.headers,
         [("Authorization".to_owned(), "Bearer t".to_owned())]

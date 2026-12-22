@@ -615,8 +615,8 @@ fn record_header(
                 if icons::button_with_hint(
                     ui,
                     Icon::Terminal,
-                    "Copy as curl",
-                    "Copy the request as it was sent, as a curl command",
+                    "Copy redacted cURL",
+                    "Copy the recorded request as a curl command with credentials masked",
                     false,
                 )
                 .clicked()

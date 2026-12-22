@@ -522,7 +522,7 @@ fn brand_and_header_controls_fit_both_layouts_and_keep_the_full_accessible_name(
         let dir = tempfile::tempdir().unwrap();
         let mut app = support::harness_at(dir.path(), egui::vec2(width, 480.0));
         for orientation in [Orientation::Stacked, Orientation::SideBySide] {
-            app.state_mut().state.layout.orientation = orientation;
+            app.state_mut().state.layout.choose_orientation(orientation);
             settle(&mut app);
             for (role, label) in [
                 (Role::Image, "I’mposter"),

@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
+use super::batch::{self, Batch};
 use super::format;
 use super::model::Model;
 use crate::StoreError;
@@ -223,7 +224,11 @@ impl State {
     /// would render it: only those that differ (or moved) are written, at their new path,
     /// and the old file goes; files of removed ids go too. Every touched file must still
     /// be on disk as it was read or written, else nothing is written.
-    pub fn write_changes(&mut self, before: &Self, keep_paths: bool) -> Result<(), StoreError> {
+    pub(crate) fn write_changes(
+        &mut self,
+        before: &Self,
+        keep_paths: bool,
+    ) -> Result<Option<Batch>, StoreError> {
         if let Some(error) = &self.error {
             return Err(StoreError::Files(format!(
                 "The collections folder could not be read, so nothing is written to it: {error}"
@@ -240,7 +245,7 @@ impl State {
             }
         };
         let mut paths = before.paths.clone();
-        let mut writes: Vec<(String, Vec<u8>)> = Vec::new();
+        let mut writes = BTreeMap::new();
         let mut removals: Vec<String> = Vec::new();
         for (uid, (path, bytes)) in &new {
             if old.get(uid) == Some(&(path.clone(), bytes.clone())) {
@@ -252,7 +257,11 @@ impl State {
             {
                 removals.push(current.clone());
             }
-            writes.push((path.clone(), bytes.clone()));
+            if writes.insert(path.clone(), bytes.clone()).is_some() {
+                return Err(StoreError::Files(format!(
+                    "{path} belongs to more than one item"
+                )));
+            }
             paths.insert(uid.clone(), path);
         }
         for uid in old.keys().filter(|uid| !new.contains_key(*uid)) {
@@ -261,44 +270,18 @@ impl State {
             }
             paths.remove(uid);
         }
-        // A file another id keeps must not be overwritten (a hand-named file in the way).
-        for (path, _) in &writes {
-            let owner = paths.iter().find(|(_, p)| *p == path).map(|(uid, _)| uid);
-            if let Some(owner) = owner
-                && new
-                    .get(owner)
-                    .is_none_or(|(p, _)| target(owner, p) != *path)
-            {
+        // A hand-named file can remain at a path a different item wants.
+        let mut owned = std::collections::HashSet::new();
+        for path in paths.values() {
+            if !owned.insert(path) {
                 return Err(StoreError::Files(format!(
                     "{path} belongs to another item; rename one of them"
                 )));
             }
         }
-        removals.retain(|path| !writes.iter().any(|(p, _)| p == path));
-        let _lock = (!writes.is_empty() || !removals.is_empty())
-            .then(|| lock_project(&self.root))
-            .transpose()
-            .map_err(|error| {
-                StoreError::Files(format!("Cannot lock {}: {error}", self.root.display()))
-            })?;
-        for path in writes.iter().map(|(p, _)| p).chain(&removals) {
-            let on_disk = std::fs::read(self.root.join(path)).ok();
-            if on_disk.as_ref() != before.files.get(path) {
-                return Err(StoreError::Files(format!(
-                    "{path} changed on disk since Imposter read it; nothing was saved"
-                )));
-            }
-        }
-        for (path, bytes) in &writes {
-            atomic_write(&self.root.join(path), bytes)
-                .map_err(|e| StoreError::Files(format!("Cannot write {path}: {e}")))?;
-        }
-        for path in &removals {
-            let file = self.root.join(path);
-            std::fs::remove_file(&file)
-                .map_err(|e| StoreError::Files(format!("Cannot remove {path}: {e}")))?;
-            remove_empty_parents(&self.root, &file);
-        }
+        removals.retain(|path| !writes.contains_key(path));
+        removals.sort();
+        let batch = Batch::apply(&self.root, &before.files, &writes, &removals)?;
         let mut files = before.files.clone();
         for path in &removals {
             files.remove(path);
@@ -308,7 +291,7 @@ impl State {
         }
         self.files = files;
         self.paths = paths;
-        Ok(())
+        Ok(batch)
     }
 }
 
@@ -352,43 +335,14 @@ fn kept_directories<'a>(
     }
 }
 
-/// Write to a temporary file beside `path`, then rename it over: a crash leaves the old
-/// file or the new one, never half of one.
+/// Replace one file atomically. Callers editing a project hold its writer lock.
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write as _;
-    let dir = path.parent().unwrap_or_else(|| Path::new("."));
-    std::fs::create_dir_all(dir)?;
-    let mut file = tempfile::NamedTempFile::new_in(dir)?;
-    file.write_all(bytes)?;
-    file.as_file().sync_all()?;
-    file.persist(path).map_err(|e| e.error)?;
-    Ok(())
+    batch::atomic_write(path, bytes)
 }
 
 /// All app and agent writers use the same lock around comparison and replacement.
 pub fn lock_project(root: &Path) -> std::io::Result<std::fs::File> {
-    std::fs::create_dir_all(root)?;
-    let lock = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(root.join(".imposter.lock"))?;
-    lock.lock()?;
-    Ok(lock)
-}
-
-/// Remove directories left empty by a removal, up to (not including) `root`.
-fn remove_empty_parents(root: &Path, file: &Path) {
-    let mut dir = file.parent();
-    while let Some(current) = dir {
-        if current == root || !current.starts_with(root) {
-            break;
-        }
-        if std::fs::remove_dir(current).is_err() {
-            break;
-        }
-        dir = current.parent();
-    }
+    batch::lock(root)
 }
 
 /// The collections folder the profile names, or the default beside the database.

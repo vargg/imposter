@@ -77,7 +77,7 @@ fn a_yaml_document_becomes_folders_requests_and_variables() {
         vars(&[
             ("baseUrl", "https://eu.pets.example/v1"),
             ("api_key", ""),
-            ("petId", "42"),
+            ("openapi_3_petId", "42"),
             ("token", ""),
         ]),
         "server variables take their defaults; secrets start empty"
@@ -118,7 +118,12 @@ fn a_yaml_document_becomes_folders_requests_and_variables() {
         [
             "Using server https://eu.pets.example/v1; to use another (http://localhost:8080/v1), change the baseUrl collection variable",
             "Schema #/components/schemas/Pet is recursive; example bodies include it once",
-            "Path parameters without an example need collection variables before sending: ownerId",
+            "GET /pets/{petId}: path parameter \"petId\" uses \"openapi_3_petId\"",
+            "DELETE /pets/{petId}: path parameter \"petId\" uses \"openapi_4_petId\"",
+            "DELETE /pets/{petId}: set \"openapi_4_petId\" before sending",
+            "PUT /pets/{petId}/photo: path parameter \"petId\" uses \"openapi_5_petId\"",
+            "PUT /pets/{petId}/photo: set \"openapi_5_petId\" before sending",
+            "POST /owners/{ownerId}/documents: set \"ownerId\" before sending",
         ]
     );
 }
@@ -149,7 +154,7 @@ fn parameters_land_in_their_rows_and_only_required_ones_are_enabled() {
     assert_eq!(list.body_type, BodyType::None);
 
     let show = request(&document, "showPetById");
-    assert_eq!(show.url, "{{baseUrl}}/pets/{{petId}}");
+    assert_eq!(show.url, "{{baseUrl}}/pets/{{openapi_3_petId}}");
     assert_eq!(show.description, "One pet.");
 
     let documents = request(&document, "Upload owner documents");
@@ -685,10 +690,7 @@ fn reserved_headers_and_undeclared_path_names() {
     assert_eq!(request.headers, []);
     assert_eq!(variables.get("y").map(String::as_str), Some("why"));
     assert!(!variables.contains_key("x"), "an empty value would hide it");
-    assert_eq!(
-        warnings,
-        ["Path parameters without an example need collection variables before sending: x"]
-    );
+    assert_eq!(warnings, ["GET /a/{x}/{y}: set \"x\" before sending"]);
 }
 
 #[test]
@@ -738,7 +740,7 @@ fn yaml_numbers_as_keys_and_versions_read_as_json() {
 }
 
 #[test]
-fn operations_check_for_their_lowest_documented_success() {
+fn operations_accept_every_documented_success() {
     use imposter_core::check::{Check, Op};
     use imposter_core::select::Selector;
     let status = |expected: &str| vec![Check::new(Selector::Status, Op::Equals, expected)];
@@ -749,10 +751,23 @@ fn operations_check_for_their_lowest_documented_success() {
     };
     assert_eq!(
         responses(json!({"404": {}, "201": {}, "200": {}, "default": {}})),
-        status("200")
+        vec![Check::new(Selector::Status, Op::Matches, "^(?:200|201)$")]
     );
     assert_eq!(responses(json!({"2XX": {}, "400": {}})), status("2xx"));
-    assert_eq!(responses(json!({"2XX": {}, "204": {}})), status("204"));
+    assert_eq!(responses(json!({"2XX": {}, "204": {}})), status("2xx"));
+    let checks = responses(json!({"200": {}, "202": {}}));
+    for (code, passes) in [(200, true), (202, true), (201, false), (500, false)] {
+        use imposter_core::{check, execution::Response};
+        let response = Response {
+            status: code,
+            ..Response::default()
+        };
+        assert_eq!(
+            check::evaluate(&checks, &response, &Variables::new())[0].verdict
+                == check::Verdict::Passed,
+            passes
+        );
+    }
     assert_eq!(
         responses(json!({"default": {}, "500": {}})),
         [],
@@ -818,4 +833,33 @@ fn an_authorization_code_flow_becomes_a_sign_in() {
         })
     );
     assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn conflicting_path_examples_do_not_share_values_or_overwrite_the_server() {
+    let (document, warnings) = decode(&json!({
+        "openapi": "3.1.0",
+        "servers": [{"url": "https://api.example.test"}],
+        "paths": {
+            "/first/{id}": {"get": {"parameters": [{"name": "id", "in": "path", "example": "first"}]}},
+            "/second/{id}": {"get": {"parameters": [{"name": "id", "in": "path", "example": "second"}]}},
+            "/third/{id}": {"get": {}},
+            "/uses/{baseUrl}": {"get": {"parameters": [{"name": "baseUrl", "in": "path", "example": "value"}]}}
+        }
+    })).unwrap();
+    let collection = document.collection;
+    assert_eq!(collection.variables["baseUrl"], "https://api.example.test");
+    assert_eq!(collection.variables["openapi_1_id"], "first");
+    assert_eq!(collection.variables["openapi_2_id"], "second");
+    assert!(!collection.variables.contains_key("openapi_3_id"));
+    assert_eq!(collection.variables["openapi_4_baseUrl"], "value");
+    assert_eq!(
+        collection.requests[1].url,
+        "{{baseUrl}}/second/{{openapi_2_id}}"
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.contains("GET /third/{id}: set \"openapi_3_id\""))
+    );
 }

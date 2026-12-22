@@ -856,14 +856,12 @@ fn tab_job(ui: &Ui, label: &str, selected: bool, badge: Option<&TabBadge>) -> La
     job
 }
 
-/// The "More" button's text: how many tabs it hides ("+2"), and a dot when one of them
-/// holds something. A count, so it does not read as the tools' "⋯" beside it; without
-/// one (`hidden` is `None` where it does not fit) only the dot and the chevron.
-fn more_job(ui: &Ui, hidden: Option<usize>, held: Option<Tone>) -> LayoutJob {
+/// The overflow caption and a dot when a hidden tab has content.
+fn more_job(ui: &Ui, caption: &str, held: Option<Tone>) -> LayoutJob {
     let mut job = LayoutJob::default();
-    if let Some(hidden) = hidden {
+    if !caption.is_empty() {
         job.append(
-            &format!("+{hidden}"),
+            caption,
             0.0,
             TextFormat {
                 font_id: egui::TextStyle::Button.resolve(ui.style()),
@@ -1147,18 +1145,23 @@ fn tab_row<T: Copy + PartialEq>(
                 + 2.0 * ui.spacing().button_padding.x
         })
         .collect();
-    // Measured at its widest: a one-digit count (rows have at most 9 tabs) and the dot.
-    let wide = menu_text_button_width(ui, more_job(ui, Some(9), Some(Tone::Ok)));
     let gap = ui.spacing().item_spacing.x;
     let available = ui.available_width() - reserve;
-    let mut shown = shown_tabs(&widths, primary, current, available, wide, gap);
-    let used: f32 = shown.iter().map(|&i| widths[i] + gap).sum();
-    // When even the selected tab leaves no room for the count, More drops it.
-    let counted = shown.len() == tabs.len() || used + wide <= available;
-    if !counted {
-        let narrow = menu_text_button_width(ui, more_job(ui, None, Some(Tone::Ok)));
-        shown = shown_tabs(&widths, primary, current, available, narrow, gap);
-    }
+    let label = |hidden: usize| {
+        if primary < tabs.len() {
+            "More".to_owned()
+        } else {
+            format!("+{hidden}")
+        }
+    };
+    let wide = menu_text_button_width(ui, more_job(ui, &label(tabs.len()), Some(Tone::Ok)));
+    let caption = current.is_none_or(|selected| widths[selected] + gap + wide <= available);
+    let more_width = if caption {
+        wide
+    } else {
+        menu_text_button_width(ui, more_job(ui, "", Some(Tone::Ok)))
+    };
+    let shown = shown_tabs(&widths, primary, current, available, more_width, gap);
     let mut chosen = None;
     for &i in &shown {
         let spec = &tabs[i];
@@ -1185,11 +1188,12 @@ fn tab_row<T: Copy + PartialEq>(
                 Some(format!("{}: {}", spec.label, badge.description))
             })
             .collect();
-        let text = more_job(
-            ui,
-            counted.then_some(hidden.len()),
-            (!held.is_empty()).then_some(Tone::Ok),
-        );
+        let caption = if caption {
+            label(hidden.len())
+        } else {
+            String::new()
+        };
+        let text = more_job(ui, &caption, (!held.is_empty()).then_some(Tone::Ok));
         // The hover text is also what screen readers hear as its description.
         let hint = if held.is_empty() {
             "More tabs".to_owned()
@@ -4088,10 +4092,7 @@ pub fn code_viewer(
     mut folding: Option<Folding<'_>>,
 ) -> Option<RowAction> {
     let mut action = None;
-    let area = ui.max_rect();
-    if ui.rect_contains_pointer(area)
-        && ui.input_mut(|i| i.consume_shortcut(&crate::shortcuts::FIND))
-    {
+    if crate::shortcuts::find_in(ui, id, ui.max_rect()) {
         state.open_find();
     }
     state.show_find(ui, text, &format!("Find in {id}"));

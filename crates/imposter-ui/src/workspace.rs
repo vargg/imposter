@@ -25,7 +25,11 @@ pub fn draw(app: &mut ImposterApp, ui: &mut Ui) {
     let save_text = app.save_button_text();
     let executing = app.is_executing();
     let state = &mut app.state;
+    state
+        .layout
+        .fit_orientation(ui.ctx().content_rect().width());
     crate::shortcuts::handle(state, ui.ctx());
+    crate::shortcuts::begin_find(ui.ctx(), state.screen, state.dialog.is_none());
 
     egui::Panel::top("screens")
         .frame(
@@ -108,15 +112,12 @@ pub fn draw(app: &mut ImposterApp, ui: &mut Ui) {
     }
     if state.layout.sidebar_visible {
         const SIDEBAR: &str = "sidebar";
-        let max_width = if state.layout.orientation == Orientation::SideBySide {
-            // Leave room for both pane minimums before allocating the sidebar.
-            ui.available_width()
-                - 2.0 * (crate::layout::MIN_PANE_WIDE + f32::from(SCREEN_MARGIN))
-                - SEPARATOR
-        } else {
-            SIDEBAR_WIDTH.1
-        }
-        .clamp(SIDEBAR_WIDTH.0, SIDEBAR_WIDTH.1);
+        // Keep enough editor width for the request bar in either layout so
+        // switching to stacked doesn't give the sidebar space back mid-task.
+        let max_width = (ui.available_width()
+            - 2.0 * (crate::layout::MIN_PANE_WIDE + f32::from(SCREEN_MARGIN))
+            - SEPARATOR)
+            .clamp(SIDEBAR_WIDTH.0, SIDEBAR_WIDTH.1);
         let panel = egui::Panel::left(SIDEBAR)
             .frame(sidebar_frame())
             .resizable(true)
@@ -693,8 +694,7 @@ fn scroll_while_dragging(ui: &mut Ui) {
 /// The × sits inside the field's right padding, so the field never changes width; while
 /// filtering, "5 of 9 requests" shows under it.
 fn sidebar_filter(state: &mut State, ui: &mut Ui) {
-    let over_sidebar = ui.rect_contains_pointer(ui.max_rect());
-    let find = over_sidebar && ui.input_mut(|i| i.consume_shortcut(&crate::shortcuts::FIND));
+    let find = crate::shortcuts::find_in(ui, "collections filter", ui.max_rect());
     let spacing = crate::theme::spacing();
     let field = ui.add_sized(
         [ui.available_width(), spacing.control],
@@ -1154,8 +1154,8 @@ fn context_bar(
         }
     };
     let right = |ui: &mut Ui| {
-        if layout_switch(ui, state.layout.orientation) {
-            state.actions.push(Action::ToggleLayout);
+        if let Some(orientation) = layout_switch(ui, state.layout.orientation) {
+            state.actions.push(Action::ChooseLayout(orientation));
         }
         divider(ui, crate::theme::spacing().control);
         let toggle = if state.layout.sidebar_visible {
@@ -1482,8 +1482,8 @@ fn environment_picker(state: &mut State, ui: &mut Ui) {
 
 /// Two buttons, one per layout; the current one is selected. One button showing the other
 /// layout's icon read as the current state.
-fn layout_switch(ui: &mut Ui, current: Orientation) -> bool {
-    let mut switched = false;
+fn layout_switch(ui: &mut Ui, current: Orientation) -> Option<Orientation> {
+    let mut chosen = None;
     for (orientation, icon, label) in [
         (
             Orientation::Stacked,
@@ -1497,9 +1497,11 @@ fn layout_switch(ui: &mut Ui, current: Orientation) -> bool {
         ),
     ] {
         let selected = current == orientation;
-        switched |= icons::button(ui, icon, label, selected).clicked() && !selected;
+        if icons::button(ui, icon, label, selected).clicked() {
+            chosen = Some(orientation);
+        }
     }
-    switched
+    chosen
 }
 
 fn send_slot_width(ui: &Ui) -> f32 {
@@ -2216,7 +2218,14 @@ fn body_tab(
             false
         }
         BodyType::Json => crate::body_editor::show(ui, &mut editor.body_text, body, vars),
-        BodyType::Plain | BodyType::Text => widgets::body_editor(ui, &mut editor.body_text, vars),
+        BodyType::Plain | BodyType::Text => {
+            if crate::shortcuts::find_in(ui, "text body", ui.available_rect_before_wrap()) {
+                body.find.open_find();
+            }
+            body.find
+                .show_find(ui, &editor.body_text, "Find in request body");
+            widgets::body_editor(ui, &mut editor.body_text, vars)
+        }
         BodyType::Urlencoded | BodyType::FormData | BodyType::Multipart => {
             egui::ScrollArea::both()
                 .id_salt("body fields")

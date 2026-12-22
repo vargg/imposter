@@ -475,7 +475,11 @@ fn progress(ui: &mut Ui, run: &Running, now: f64) {
     }
     let mut text = progress_text(done, planned, elapsed);
     if run.progress.errors() > 0 {
-        let _ = write!(text, " · {} errors", count_text(run.progress.errors()));
+        let _ = write!(
+            text,
+            " · {} unsuccessful",
+            count_text(run.progress.errors())
+        );
     }
     if run.stopping {
         text = format!("Stopping… {text}");
@@ -580,7 +584,7 @@ fn stat_tiles(ui: &mut Ui, summary: &Summary) {
             Tone::Normal,
         ),
         (
-            "Errors",
+            "Unsuccessful",
             percent_text(summary.error_rate()),
             if summary.errors > 0 {
                 Tone::Error
@@ -690,6 +694,23 @@ fn number_table(ui: &mut Ui, name: &str, rows: &[Vec<String>], row_labels: bool)
 
 /// Statuses and errors as pills with counts, then the checks.
 fn outcomes(ui: &mut Ui, summary: &Summary) {
+    if summary.errors > 0 {
+        let counts = [
+            ("HTTP 4xx/5xx", summary.http_errors),
+            ("Incomplete", summary.incomplete),
+            ("Failed checks or scripts", summary.assertion_failures),
+        ];
+        ui.horizontal_wrapped(|ui| {
+            for (label, count) in counts {
+                ui.label(tone_text(
+                    format!("{label} {}", count_text(count)),
+                    Tone::Muted,
+                ));
+            }
+        })
+        .response
+        .on_hover_text("Counts are requests. A request can appear in more than one category.");
+    }
     ui.horizontal_wrapped(|ui| {
         for (status, count) in &summary.statuses {
             let tone = match status {

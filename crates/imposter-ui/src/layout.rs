@@ -7,7 +7,7 @@ use serde_json::Value;
 pub const MIN_WINDOW: [f32; 2] = [720.0, 480.0];
 pub const RAIL_WIDTH: f32 = 48.0;
 
-/// Request and response side by side or stacked; only the user switches it, never the width.
+/// Request and response side by side or stacked. An explicit choice is pinned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Orientation {
@@ -30,6 +30,7 @@ impl Orientation {
 pub struct WorkspaceLayout {
     pub version: u32,
     pub orientation: Orientation,
+    pub(crate) automatic_orientation: bool,
     pub sidebar_visible: bool,
     pub sidebar_width: f32,
     /// Variables and Settings follow the window width until the column is resized.
@@ -48,6 +49,7 @@ impl Default for WorkspaceLayout {
         Self {
             version: 1,
             orientation: Orientation::SideBySide,
+            automatic_orientation: true,
             sidebar_visible: true,
             sidebar_width: 240.0,
             list_width: None,
@@ -102,20 +104,21 @@ impl WorkspaceLayout {
                 .filter(|v| v.is_finite())
                 .map(|v| (v as f32).clamp(low, high))
         };
+        let stored_orientation = object
+            .get("orientation")
+            .and_then(|value| serde_json::from_value(value.clone()).ok())
+            .or_else(|| match object.get("mode").and_then(Value::as_str) {
+                Some("stacked") => Some(Orientation::Stacked),
+                Some("side_by_side") => Some(Orientation::SideBySide),
+                _ => None,
+            });
         Self {
             version: 1,
-            // Before the switch there was a `mode` with an automatic choice: only an explicit
-            // "stacked" stays stacked.
-            orientation: object
-                .get("orientation")
-                .and_then(|value| serde_json::from_value(value.clone()).ok())
-                .unwrap_or_else(|| {
-                    if object.get("mode").and_then(Value::as_str) == Some("stacked") {
-                        Orientation::Stacked
-                    } else {
-                        default.orientation
-                    }
-                }),
+            orientation: stored_orientation.unwrap_or(default.orientation),
+            automatic_orientation: object
+                .get("automatic_orientation")
+                .and_then(Value::as_bool)
+                .unwrap_or(stored_orientation.is_none()),
             sidebar_visible: object
                 .get("sidebar_visible")
                 .and_then(Value::as_bool)
@@ -134,6 +137,21 @@ impl WorkspaceLayout {
     pub fn to_stored(self) -> Value {
         // Plain numbers and booleans always serialize.
         serde_json::to_value(self).unwrap_or(Value::Null)
+    }
+
+    pub fn choose_orientation(&mut self, orientation: Orientation) {
+        self.orientation = orientation;
+        self.automatic_orientation = false;
+    }
+
+    pub(crate) fn fit_orientation(&mut self, width: f32) {
+        if self.automatic_orientation {
+            self.orientation = if width < 960.0 {
+                Orientation::Stacked
+            } else {
+                Orientation::SideBySide
+            };
+        }
     }
 
     pub fn ratio(&self, orientation: Orientation) -> f32 {

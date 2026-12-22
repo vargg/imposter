@@ -573,3 +573,64 @@ fn a_folder_that_does_not_read_keeps_the_last_good_one_until_it_does() {
         .call_blocking(move |db| collections::rename_request(db, login, "Sign in"))
         .unwrap();
 }
+
+fn movable(store: &Store) -> (RequestId, imposter_core::ids::FolderId) {
+    store
+        .call_blocking(|db| {
+            let api = collections::create_collection(db, "API", "", &Variables::new())?;
+            let old = collections::create_folder(db, api.id, None, "Old", "", 0)?;
+            let new = collections::create_folder(db, api.id, None, "New", "", 1)?;
+            let request = collections::create_request(db, api.id, Some(old.id), &template("Ping"))?;
+            Ok((request.id.unwrap(), new.id))
+        })
+        .unwrap()
+}
+
+#[test]
+fn a_failed_sqlite_commit_undoes_a_published_move() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(dir.path());
+    let (request, destination) = movable(&store);
+    let before = folder(dir.path());
+    let result = store.call_blocking(move |db| {
+        db.execute_batch(
+            "CREATE TABLE parent_test (id INTEGER PRIMARY KEY);
+             CREATE TABLE child_test (id INTEGER REFERENCES parent_test(id) DEFERRABLE INITIALLY DEFERRED);
+             INSERT INTO child_test VALUES (1);",
+        )?;
+        collections::move_request(db, request, Some(destination))
+    });
+    assert!(matches!(result, Err(StoreError::Sqlite(_))), "{result:?}");
+    assert_eq!(folder(dir.path()), before);
+    store.close().unwrap();
+    let store = open(dir.path());
+    store
+        .call_blocking(move |db| collections::move_request(db, request, Some(destination)))
+        .unwrap();
+    assert!(folder(dir.path()).contains_key("api/new/ping.yaml"));
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unremovable_source_undoes_the_destination_file() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = open(dir.path());
+    let (request, destination) = movable(&store);
+    let before = folder(dir.path());
+    let source = dir.path().join("collections/api/old");
+    let permissions = std::fs::metadata(&source).unwrap().permissions();
+    std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let result =
+        store.call_blocking(move |db| collections::move_request(db, request, Some(destination)));
+    std::fs::set_permissions(&source, permissions).unwrap();
+    assert!(
+        matches!(&result, Err(StoreError::Files(message)) if message.contains("old/ping.yaml")),
+        "{result:?}"
+    );
+    assert_eq!(folder(dir.path()), before);
+    store.close().unwrap();
+    assert_eq!(folder(dir.path()), before);
+    open(dir.path()).close().unwrap();
+}

@@ -61,7 +61,7 @@ fn executions_are_listed_with_their_request_and_response() {
     settle(&mut app.harness);
 
     // Common toolbar actions are icons, as the request bar's.
-    for label in ["Refresh", "Older", "Newer", "Copy as curl"] {
+    for label in ["Refresh", "Older", "Newer", "Copy redacted cURL"] {
         support::assert_icon_button(&app.harness, label);
     }
     // The response first, as that is what a run is looked up for.
@@ -76,7 +76,7 @@ fn executions_are_listed_with_their_request_and_response() {
         (header.center().y - status.center().y).abs() < 3.0,
         "{header:?}, {status:?}"
     );
-    for label in ["Restore as draft", "Copy as curl", "7 B"] {
+    for label in ["Restore as draft", "Copy redacted cURL", "7 B"] {
         let rect = app.harness.get_by_label(label).rect();
         assert!((header.center().y - rect.center().y).abs() < 3.0, "{label}");
     }

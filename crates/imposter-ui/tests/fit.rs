@@ -11,7 +11,9 @@ use imposter_app::core::check::{Check, Op};
 use imposter_app::core::model::{BodyType, ParamItem};
 use imposter_app::core::select::Selector;
 use imposter_ui::app::{Action, Appearance, EditorTab};
-use imposter_ui::layout::{MIN_PANE_WIDE, MIN_WINDOW, RAIL_WIDTH, SIDEBAR_WIDTH, WorkspaceLayout};
+use imposter_ui::layout::{
+    MIN_PANE_WIDE, MIN_WINDOW, Orientation, RAIL_WIDTH, SIDEBAR_WIDTH, WorkspaceLayout,
+};
 use imposter_ui::theme::{self, Density, ThemeChoice};
 use support::{click, collection, request, settle, start_with};
 
@@ -35,6 +37,11 @@ fn small() -> support::App {
         let api = collection(store, "API");
         request(store, api.id, "Users", "http://127.0.0.1:9/users");
     });
+    app.harness
+        .state_mut()
+        .state
+        .layout
+        .choose_orientation(Orientation::SideBySide);
     app.harness.set_size(egui::Vec2::from(MIN_WINDOW));
     click(&mut app.harness, "GET Users");
     settle(&mut app.harness);
@@ -308,7 +315,11 @@ fn drag_handle(app: &mut support::App, x: f32, top: f32, by: f32) {
 fn a_stacked_pane_keeps_its_minimum_and_follows_the_drag_back_at_once() {
     let mut app = small();
     app.harness.set_size(egui::vec2(1500.0, 850.0));
-    app.harness.state_mut().state.layout.orientation = imposter_ui::layout::Orientation::Stacked;
+    app.harness
+        .state_mut()
+        .state
+        .layout
+        .choose_orientation(Orientation::Stacked);
     app.harness.run_steps(3);
     let x = 900.0;
     let body = app
@@ -338,7 +349,7 @@ fn body_type_and_json_tools_share_the_header_above_a_full_height_editor() {
     let mut app = small();
     assert_eq!(
         app.harness.state().state.layout.orientation,
-        imposter_ui::layout::Orientation::SideBySide
+        Orientation::SideBySide
     );
     let choices = [
         ("None", "None"),
@@ -617,7 +628,7 @@ fn painted(app: &support::App, area: egui::Rect) -> Vec<(String, egui::TextForma
 }
 
 #[test]
-fn a_set_tab_has_a_raised_green_dot_and_more_counts_what_it_hides() {
+fn a_set_tab_has_a_raised_green_dot_and_more_labels_its_menu() {
     let mut app = small();
     {
         let editor = &mut app
@@ -647,7 +658,7 @@ fn a_set_tab_has_a_raised_green_dot_and_more_counts_what_it_hides() {
     assert_eq!(marks[0].valign, egui::Align::TOP);
     assert_eq!(marks[0].color, theme::palette().ok);
 
-    // "+n", unlike the tools' "⋯" that can sit beside it.
+    // The request tab menu has a visible name distinct from the response tools.
     let shown = editor_tab_tops(&app).len();
     let more = app
         .harness
@@ -656,9 +667,7 @@ fn a_set_tab_has_a_raised_green_dot_and_more_counts_what_it_hides() {
     let hidden = editor_tab_labels().count() - shown;
     assert!(hidden > 0);
     assert!(
-        painted(&app, more)
-            .iter()
-            .any(|(text, _)| *text == format!("+{hidden}")),
+        painted(&app, more).iter().any(|(text, _)| text == "More"),
         "{:?}",
         painted(&app, more)
     );

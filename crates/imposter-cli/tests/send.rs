@@ -705,3 +705,146 @@ fn profile_runs_refuse_production_and_missing_data() {
         "no profile was created"
     );
 }
+
+#[test]
+fn send_overrides_change_wire_bytes_without_editing_the_definition() {
+    let serving = serve(|_, _| response("200 OK", &[], b"ok"));
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("requests.imposter.json");
+    let body = dir.path().join("body.json");
+    std::fs::write(
+        &file,
+        serde_json::to_vec(&json!({
+            "format": "imposter",
+            "version": 5,
+            "collection": {
+                "name": "API",
+                "variables": {"base": serving.server.url},
+                "requests": [request("Update", "{{old_url}}", json!({
+                    "body": "e3ttaXNzaW5nX2JvZHl9fQ==",
+                    "auth": {"type": "bearer_token", "bearer_token": {"token": "old-token"}},
+                    "headers": [
+                        {"name": "X-Drop", "value": "gone"},
+                        {"name": "X-Tag", "value": "old"},
+                        {"name": "Content-Type", "value": "text/plain"},
+                        {"name": "Content-Length", "value": "1000"}
+                    ],
+                    "scripts": {"before": "request.set_header(\"X-Computed\", request.json().message);"},
+                    "checks": status_check("200")
+                }))]
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let saved = std::fs::read(&file).unwrap();
+    std::fs::write(&body, r#"{"message":"{{label}}"}"#).unwrap();
+    let result = run_with(
+        &[
+            "send",
+            "API/Update",
+            "--file",
+            file.to_str().unwrap(),
+            "--method",
+            "PATCH",
+            "--url",
+            "{{base}}/new?keep=1&drop=2&tag=old",
+            "--remove-query",
+            "drop",
+            "--query",
+            "tag=a+b",
+            "--query",
+            "tag=x=y",
+            "--remove-header",
+            "x-drop",
+            "--header",
+            "x-tag=one",
+            "--header",
+            "X-TAG=two",
+            "--no-auth",
+            "--header",
+            "Authorization=Bearer {{secret:key}}",
+            "--secret",
+            "key=KEY",
+            "--body-type",
+            "json",
+            "--body",
+            &format!("@{}", body.display()),
+            "--var",
+            "label=ready",
+        ],
+        &|name| (name == "KEY").then(|| SECRET.to_owned()),
+    );
+    assert_eq!(result.status, 0, "{}", result.stderr);
+    let sent = serving.server.requests().remove(0);
+    assert_eq!(
+        sent.request_line,
+        "PATCH /new?keep=1&tag=a%2Bb&tag=x%3Dy HTTP/1.1"
+    );
+    assert_eq!(sent.body, br#"{"message":"ready"}"#);
+    assert_eq!(sent.header("content-type"), Some("application/json"));
+    assert_eq!(sent.header("x-computed"), Some("ready"));
+    assert_eq!(sent.header("x-drop"), None);
+    assert_eq!(
+        sent.header("authorization"),
+        Some(format!("Bearer {SECRET}").as_str())
+    );
+    let tags = sent
+        .headers
+        .iter()
+        .filter(|(name, _)| name == "x-tag")
+        .map(|(_, value)| value.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(tags, ["one", "two"]);
+    assert!(!result.stdout.contains(SECRET));
+    assert!(!result.stderr.contains(SECRET));
+    assert_eq!(std::fs::read(&file).unwrap(), saved);
+}
+
+#[test]
+fn send_can_stream_or_clear_a_body_and_refuses_bad_overrides_before_sending() {
+    let serving = serve(|_, _| response("200 OK", &[], b"ok"));
+    let dir = tempfile::tempdir().unwrap();
+    let file = write_document(dir.path(), &serving.server.url, &serving.server.url);
+    let path = dir.path().join("raw.bin");
+    std::fs::write(&path, b"\0\xff\r\n").unwrap();
+    let common = ["send", "API/Post", "--file", file.to_str().unwrap()];
+    let send = |extra: &[&str]| run_with(&[common.as_slice(), extra].concat(), &|_| None);
+    let stream = send(&["--body-file", path.to_str().unwrap()]);
+    assert_eq!(stream.status, 0, "{}", stream.stderr);
+    let bodyless = send(&[
+        "--no-body",
+        "--url",
+        "{{base}}/fresh?drop=1",
+        "--clear-query",
+    ]);
+    assert_eq!(bodyless.status, 0, "{}", bodyless.stderr);
+    let missing = dir.path().join("missing.bin");
+    assert_eq!(
+        send(&["--body-file", missing.to_str().unwrap()])
+            .result()
+            .outcome,
+        RunOutcome::NotSent
+    );
+    assert_eq!(send(&["--no-body", "--body", "same time"]).status, 2);
+    assert_eq!(send(&["--body-type", "json"]).status, 2);
+    assert_eq!(
+        run_with(
+            &[
+                "run",
+                "API/Post",
+                "--file",
+                file.to_str().unwrap(),
+                "--no-body"
+            ],
+            &|_| None
+        )
+        .status,
+        2
+    );
+    let requests = serving.server.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].body, b"\0\xff\r\n");
+    assert_eq!(requests[1].body, [] as [u8; 0]);
+    assert_eq!(requests[1].request_line, "POST /fresh HTTP/1.1");
+}

@@ -1,6 +1,7 @@
 //! Collections and environments as files in one folder: the format, the model the store
 //! works on, and the folder as the database thread holds it.
 
+pub(crate) mod batch;
 pub mod format;
 pub mod model;
 pub mod workspace;
@@ -189,13 +190,11 @@ fn move_globals(db: &Connection, state: &mut State) -> Result<(), StoreError> {
         let variables: Variables = serde_json::from_str(&variables)?;
         let saved: SavedValues = serde_json::from_str(&saved)?;
         if !variables.is_empty() {
-            let before = state.clone();
             state.model.globals = Some(format::Globals {
                 share_values: true,
                 variables,
                 saved_values: saved,
             });
-            state.write_changes(&before, false)?;
         }
     }
     crate::kv::set(db, crate::kv::Table::Settings, key, &true)
@@ -215,10 +214,16 @@ pub fn open(connection: &mut Connection, database: &Path) -> Result<State, Store
             "the database predates collection folders",
         ));
     }
-    move_tables(&tx, &root)?;
     let mut state = State::load(&tx, &root)?;
+    let before = state.clone();
+    move_tables(&tx, &mut state)?;
     move_globals(&tx, &mut state)?;
-    tx.commit()?;
+    let batch = if state.error.is_none() {
+        state.write_changes(&before, false)?
+    } else {
+        None
+    };
+    batch::commit(tx, batch)?;
     Ok(state)
 }
 
@@ -236,12 +241,14 @@ fn has_table(db: &Connection, name: &str) -> Result<bool, StoreError> {
 /// Write the old tables' collections and environments to `root` once, keeping their ids so
 /// History and the active environment still point at them. A folder that already holds
 /// collections is left alone: it is somebody's, and the old rows stay in the database.
-fn move_tables(db: &Connection, root: &Path) -> Result<(), StoreError> {
-    if crate::kv::get::<bool>(db, crate::kv::Table::Settings, MIGRATED_KEY)?.unwrap_or(false) {
+fn move_tables(db: &Connection, state: &mut State) -> Result<(), StoreError> {
+    if crate::kv::get::<bool>(db, crate::kv::Table::Settings, MIGRATED_KEY)?.unwrap_or(false)
+        || state.error.is_some()
+    {
         return Ok(());
     }
-    let existing = format::read_dir(root).map_err(|e| StoreError::Files(e.to_string()))?;
-    let taken = existing
+    let taken = state
+        .files
         .keys()
         .any(|p| p.ends_with(format::COLLECTION_FILE) || p.starts_with(format::ENVIRONMENTS_DIR));
     if taken {
@@ -251,14 +258,13 @@ fn move_tables(db: &Connection, root: &Path) -> Result<(), StoreError> {
     } else {
         let (model, ids) = old_rows(db)?;
         if !model.collections.is_empty() || !model.environments.is_empty() {
-            let mut state = State::unavailable(root, "");
-            state.error = None;
-            let empty = state.clone();
-            state.model = model;
+            state.model.collections = model.collections;
+            state.model.folders = model.folders;
+            state.model.requests = model.requests;
+            state.model.environments = model.environments;
             for (uid, kind, id) in &ids {
                 state.ids.record(db, *kind, uid, *id)?;
             }
-            state.write_changes(&empty, false)?;
         }
     }
     crate::kv::set(db, crate::kv::Table::Settings, MIGRATED_KEY, &true)

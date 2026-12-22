@@ -839,11 +839,36 @@ async fn an_api_key_reaches_the_server_and_a_secret_one_stays_out_of_history() {
     let mut query = request;
     query.template.url = "{{base}}/items?page=2".into();
     query.template.auth = RequestAuth::api_key("api_key", "plain key", ApiKeyIn::Query);
-    execute(&store.handle(), query, CancellationToken::new())
+    let execution = execute(&store.handle(), query, CancellationToken::new())
         .await
         .unwrap();
     assert_eq!(
         server.requests()[1].request_line,
         "POST /items?page=2&api_key=plain+key HTTP/1.1"
     );
+    let id = execution.record.unwrap();
+    let recorded = store
+        .call(move |db| executions::execution(db, id))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        !serde_json::to_string(&recorded)
+            .unwrap()
+            .contains("plain key")
+    );
+
+    let restored = execute(
+        &store.handle(),
+        recorded.restore(),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        restored
+            .to_string()
+            .contains("Replace the redacted credentials")
+    );
+    assert_eq!(server.requests().len(), 2);
 }

@@ -459,3 +459,50 @@ fn sidebar_settings_and_the_shortcut_sheet() {
     settle(&mut app.harness);
     assert_eq!(app.harness.state().state.screen, Screen::Settings);
 }
+
+#[test]
+fn find_uses_the_focused_json_editor_before_the_hovered_response() {
+    use imposter_app::core::execution::Response;
+    use imposter_app::core::model::{BodyType, RequestTemplate};
+    use imposter_ui::viewer::PreviewLimit;
+
+    let mut app = start_with(|store| {
+        let api = collection(store, "API");
+        store
+            .call_blocking(move |db| {
+                let template = RequestTemplate {
+                    name: "Editor".into(),
+                    url: "http://h".into(),
+                    body_type: BodyType::Json,
+                    body: br#"{"value":1}"#.to_vec(),
+                    ..Default::default()
+                };
+                collections::create_request(db, api.id, None, &template)
+            })
+            .unwrap();
+    });
+    click(&mut app.harness, "GET Editor");
+    settle(&mut app.harness);
+    app.harness.state_mut().state.response.show(
+        Response {
+            status: 200,
+            body: b"another pane".to_vec(),
+            ..Default::default()
+        },
+        PreviewLimit::default(),
+    );
+    app.harness.run_steps(2);
+    click(&mut app.harness, "Request body");
+    let response = app.harness.get_by_label("Copy body").rect();
+    app.harness
+        .hover_at(response.center() + egui::vec2(0.0, 64.0));
+    app.harness.run_steps(2);
+    press(&mut app, Key::F);
+    app.harness
+        .get_by_role_and_label(egui::accesskit::Role::TextInput, "Find in request body");
+    assert!(
+        app.harness
+            .query_by_label("Find in response body")
+            .is_none()
+    );
+}

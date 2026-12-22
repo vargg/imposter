@@ -143,13 +143,28 @@ fn an_unresolved_variable_is_reported_and_nothing_is_copied() {
 }
 
 #[test]
-fn history_copies_the_request_as_it_was_sent() {
+fn history_copies_the_recorded_request_with_credentials_masked() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let server = runtime.block_on(Server::start(|_, _| response("200 OK", &[], b"ok")));
     let url = format!("{}/sent", server.url);
     let mut app = start_with(move |store| {
         let api = collection(store, "API");
-        request(store, api.id, "Get", &url);
+        store
+            .call_blocking(move |db| {
+                use imposter_app::core::model::{RequestAuth, RequestTemplate};
+                collections::create_request(
+                    db,
+                    api.id,
+                    None,
+                    &RequestTemplate {
+                        name: "Get".into(),
+                        url,
+                        auth: RequestAuth::bearer("fixture-bearer-token"),
+                        ..Default::default()
+                    },
+                )
+            })
+            .unwrap();
     });
     click(&mut app.harness, "GET Get");
     settle(&mut app.harness);
@@ -163,11 +178,17 @@ fn history_copies_the_request_as_it_was_sent() {
 
     // History copies in the frame of the click, so no frames may run before looking.
     app.harness
-        .get_by_role_and_label(Role::Button, "Copy as curl")
+        .get_by_role_and_label(Role::Button, "Copy redacted cURL")
         .click();
     let command = copied(&mut app).expect("a command is copied");
     assert!(
         command.starts_with(&format!("curl '{}/sent'", server.url)),
         "{command}"
     );
+    assert_eq!(
+        server.requests()[0].header("authorization"),
+        Some("Bearer fixture-bearer-token")
+    );
+    assert!(command.contains("«redacted»"), "{command}");
+    assert!(!command.contains("fixture-bearer-token"), "{command}");
 }

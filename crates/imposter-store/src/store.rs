@@ -209,10 +209,12 @@ fn run<T>(
             match staged.into_inner() {
                 Some(mut staged) => {
                     // Files first: a refused write drops `sql`, which rolls it back.
-                    if !switched.get() {
-                        staged.write_changes(state, keep_paths.get())?;
-                    }
-                    sql.commit()?;
+                    let batch = if switched.get() {
+                        None
+                    } else {
+                        staged.write_changes(state, keep_paths.get())?
+                    };
+                    crate::files::batch::commit(sql, batch)?;
                     *state = staged;
                 }
                 None => sql.commit()?,

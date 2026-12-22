@@ -16,8 +16,8 @@ in the app is what runs.
    reads `{{token}}`, or `«redacted»` when it was typed in literally.
 3. `imposter envs`: the environments with their production status, globals and collections,
    with the names of their variables. Use it to choose `--env`.
-4. `imposter send <REQUEST> --env NAME`: run it and read the result (below). A run sends
-   exactly what is saved; custom values go through variables (see "Changing what is sent").
+4. `imposter send <REQUEST> --env NAME`: run it and read the result. Use variables or
+   a one-off override when the task calls for a different value.
 
 Read before you run: `show` tells you whether a request changes data (its method, URL and
 body) and which variables must exist, without sending anything. An `undefined` variable
@@ -54,33 +54,20 @@ may a folder's when it holds one collection.
 
 ## Changing what is sent
 
-A run sends the request exactly as the user saved it, except for the `{{variables}}` it
-uses, which you fill per run:
+Use `--var NAME=VALUE` for ordinary variables. A leading `@` reads the whole value from a
+file relative to the working directory, and `@@` supplies a literal `@`. To keep a value off
+the command line, use `--input NAME=PROCESS_VAR`. For credentials use
+`--secret NAME=PROCESS_VAR` with a `{{secret:NAME}}` reference.
+
+For individual sends, override the request in memory with the flags below. They apply
+before resolution and before-sending scripts. Use the saved definition for subsequent runs.
 
 ```sh
-imposter send "Shop API / Orders / Get order" --var order_id=7654
+imposter send "Shop API / Orders / Create order" --env Dev \
+  --body-type json --body @order.json --query preview=true
 ```
 
-`--var` takes the literal value; a leading `@` reads it from a file (`--var
-body=@query.json`, relative to the working directory, the whole file, no trimming; `@@`
-is a literal `@`). That is the way to send a body that changes every run — write it to a
-temporary file and pass the file — instead of asking the user to predefine every value. A
-`--var` value is not secret: it stays in the command line, the shell history and the
-result. `--input` (and `--secret`) instead name a *process variable*, so a value stays off
-the command line; a missing or empty one stops the run before anything is sent. `show`
-lists every variable a request uses and where it is defined, so read it before concluding
-a value cannot be passed.
-
-If the value you need is written into the request itself — a literal id in the URL, a
-field in the body, a fixed header — do not edit the collections folder's files to change
-it for one run. Those files are the user's saved data: the app reads and watches them, and
-an edit changes what the app sends. Instead propose the parameter as a small diff the user
-can review, replacing only the literal that varies with a variable (`"price": 9.99` →
-`"price": {{price}}` — a placeholder outside a string stands for a whole value, so the
-JSON stays valid), and say which scope should define it. The user applies it in the app or
-commits the diff; the next run takes the value from `--var` or `--input`. The same applies
-when a request has no variable for what must vary: propose one, never work around the
-request.
+{{overrides}}
 
 ## Running several requests
 

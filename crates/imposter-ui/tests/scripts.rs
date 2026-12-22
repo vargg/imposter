@@ -212,7 +212,7 @@ fn check_script_layout(
     app.harness.set_size(size.into());
     let state = &mut app.harness.state_mut().state;
     state.appearance.density = density;
-    state.layout.orientation = orientation;
+    state.layout.choose_orientation(orientation);
     set_scripts(app, "let first = 1;", "");
     let code = format!("{}let last_line = ;", "// line\n".repeat(64));
     app.harness.get_by_label(AFTER_EDITOR).focus();

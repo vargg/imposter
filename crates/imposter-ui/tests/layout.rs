@@ -385,6 +385,7 @@ fn walk(app: &mut support::App, label: &str, stream: &StreamServer) -> Vec<Strin
         found.extend(problems(app, &format!("{label} {state}")));
     };
     check(app, "start");
+    click(&mut app.harness, "Put request and response side by side");
     click_button(&mut app.harness, "Toggle folder Examples");
     check(app, "closed request tree folder");
     type_into(&mut app.harness, "Filter requests", "method:DELETE");

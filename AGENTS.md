@@ -88,13 +88,12 @@ numbers, so both are excluded. Each logical change is its own commit.
 - **The UI thread never blocks or awaits.** Background work starts through the app handle and
   its results come back over a channel drained at the start of each frame.
   Why: egui redraws every frame on that thread; any block freezes the whole window.
-- **One thread owns the SQLite connection and the collections folder**; every other part
-  sends it commands, and one command is one transaction over both (`store::Tx`): the
-  folder's changed files are written just before SQLite commits, and a file that cannot be
-  written rolls the command back.
-  Why: writes are serialized without locks, a failed command rolls back as a unit, and the
-  database never gets ahead of the files. The files are small, so writing them on the
-  database thread is accepted.
+- **One thread owns the SQLite connection and the collections folder**. Every other part sends
+  it commands. A command stages and backs up changed files under the project's lock and publishes
+  them before SQLite commits. A failed file operation or SQLite commit restores the old files.
+  An interrupted save or failed rollback leaves recovery files and blocks project access.
+  Why: serialized writes keep a partial move or import from leaving duplicate files or letting
+  SQLite get ahead of the folder. Enforced by `imposter-store/tests/files.rs`.
   Another process (the command line beside the app) has its own connection; every
   connection waits up to `schema::BUSY_TIMEOUT` (5 s) for the other's write instead of
   failing at once with "database is locked".

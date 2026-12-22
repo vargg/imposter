@@ -13,6 +13,8 @@ use imposter_core::run_result::RunOutcome;
 
 pub mod catalog;
 pub mod mcp;
+mod overrides;
+pub use overrides::Overrides;
 pub mod run;
 pub mod send;
 
@@ -210,7 +212,12 @@ pub fn usage() -> String {
         let left = format!("{} {}", flag.name, flag.value);
         let _ = writeln!(text, "  {left:<26} {}", flag.help);
     }
-    text.push_str("\nrun takes the send options and:\n");
+    text.push_str("\nOne-off request overrides (send only):\n");
+    for flag in overrides::FLAGS {
+        let left = format!("{} {}", flag.name, flag.value);
+        let _ = writeln!(text, "  {:<26} {}", left.trim_end(), flag.help);
+    }
+    text.push_str("\nRun takes the shared send options and:\n");
     for flag in RUN_FLAGS {
         let left = format!("{} {}", flag.name, flag.value);
         let _ = writeln!(text, "  {:<26} {}", left.trim_end(), flag.help);
@@ -231,6 +238,17 @@ pub fn readme_flag_rows() -> Vec<String> {
     SEND_FLAGS
         .iter()
         .map(|f| format!("| `{} {}` | {} |", f.name, f.value, f.help))
+        .collect()
+}
+
+/// The README's send-only override rows, generated from the parser's flag names.
+pub fn readme_override_flag_rows() -> Vec<String> {
+    overrides::FLAGS
+        .iter()
+        .map(|f| {
+            let call = format!("{} {}", f.name, f.value);
+            format!("| `{}` | {} |", call.trim_end().replace('|', "\\|"), f.help)
+        })
         .collect()
 }
 
@@ -267,6 +285,10 @@ pub fn skill() -> String {
         .replace(
             "{{options}}",
             &table("| Option | Meaning |", readme_flag_rows()),
+        )
+        .replace(
+            "{{overrides}}",
+            &table("| Send override | Meaning |", readme_override_flag_rows()),
         )
         .replace(
             "{{statuses}}",
@@ -499,6 +521,10 @@ fn parse_send(parser: &mut lexopt::Parser, mode: Mode) -> Result<Command, String
             Long("out") => args.out = Some(PathBuf::from(value(parser)?)),
             Long("file") => args.file = Some(PathBuf::from(value(parser)?)),
             Long("project") => args.project = Some(PathBuf::from(value(parser)?)),
+            Long(flag) if mode == Mode::Send && Overrides::takes(flag) => {
+                let flag = flag.to_owned();
+                args.overrides.parse(&flag, parser)?;
+            }
             Long("keep-going") if mode == Mode::Run => keep_going = true,
             Long("junit") if mode == Mode::Run => junit = Some(PathBuf::from(value(parser)?)),
             Long("max-body") => {
@@ -513,6 +539,7 @@ fn parse_send(parser: &mut lexopt::Parser, mode: Mode) -> Result<Command, String
         }
     }
     one_source(args.file.as_ref(), args.project.as_ref())?;
+    args.overrides.validate()?;
     // One name, one source: a --var must never shadow the user's --input or --secret.
     let mut seen = std::collections::BTreeSet::new();
     for input in &args.inputs {
@@ -826,6 +853,7 @@ mod tests {
                 ],
                 out: Some("result.json".into()),
                 max_body: 0,
+                overrides: Overrides::default(),
             })
         );
     }
@@ -978,6 +1006,10 @@ mod tests {
         );
         assert_eq!(readme_table("| Option | Meaning |"), readme_flag_rows());
         assert_eq!(
+            readme_table("| Send override | Meaning |"),
+            readme_override_flag_rows()
+        );
+        assert_eq!(
             readme_table("| Run option | Meaning |"),
             readme_run_flag_rows()
         );
@@ -993,6 +1025,7 @@ mod tests {
         for placeholder in [
             "{{commands}}",
             "{{options}}",
+            "{{overrides}}",
             "{{statuses}}",
             "{{operators}}",
         ] {
@@ -1001,6 +1034,7 @@ mod tests {
         for row in readme_command_rows()
             .iter()
             .chain(&readme_flag_rows())
+            .chain(&readme_override_flag_rows())
             .chain(&readme_status_rows())
         {
             assert!(skill.contains(row.as_str()), "{row}");
@@ -1022,7 +1056,7 @@ mod tests {
     #[test]
     fn usage_lists_every_flag_and_exit_status() {
         let usage = usage();
-        for flag in SEND_FLAGS {
+        for flag in SEND_FLAGS.iter().chain(overrides::FLAGS) {
             assert!(usage.contains(flag.name), "{}", flag.name);
         }
         for outcome in RunOutcome::ALL {

@@ -455,6 +455,7 @@ pub enum Action {
     ToggleSidebar,
     /// Switch between side by side and stacked.
     ToggleLayout,
+    ChooseLayout(crate::layout::Orientation),
     /// Choose and remember the theme and density.
     SetAppearance(Appearance),
     /// Choose another collections folder (Settings).
@@ -3943,8 +3944,10 @@ impl ImposterApp {
                 self.write_ui_state(APPEARANCE_KEY, stored);
             }
             Action::ToggleLayout => {
-                self.state.layout.orientation = self.state.layout.orientation.switched();
+                let orientation = self.state.layout.orientation.switched();
+                self.state.layout.choose_orientation(orientation);
             }
+            Action::ChooseLayout(orientation) => self.state.layout.choose_orientation(orientation),
             Action::Move {
                 node,
                 target,
@@ -5864,7 +5867,7 @@ impl ImposterApp {
                             self.state.clipboard = Some(command);
                             self.state.history.status = Some((
                                 if record.settings.host_identities.is_empty() {
-                                    "Copied as curl"
+                                    "Copied redacted cURL"
                                 } else {
                                     executor::CURL_IDENTITY_NOTICE
                                 }

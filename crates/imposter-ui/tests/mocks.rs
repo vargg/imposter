@@ -329,7 +329,11 @@ fn occupied_ports_report_an_error_and_mock_controls_fit_the_minimum_window() {
         imposter_ui::layout::Orientation::SideBySide,
         imposter_ui::layout::Orientation::Stacked,
     ] {
-        app.harness.state_mut().state.layout.orientation = orientation;
+        app.harness
+            .state_mut()
+            .state
+            .layout
+            .choose_orientation(orientation);
         app.harness.run_steps(2);
         for label in [
             "Save mocks",

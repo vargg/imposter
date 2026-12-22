@@ -103,6 +103,11 @@ fn the_tools_share_the_tab_row_and_the_rest_wait_under_more_tools() {
     let mut fixture = sent("application/json", BODY);
     let app = &mut fixture.app;
     app.harness
+        .state_mut()
+        .state
+        .layout
+        .choose_orientation(imposter_ui::layout::Orientation::SideBySide);
+    app.harness
         .set_size(egui::Vec2::from(imposter_ui::layout::MIN_WINDOW));
     app.harness.run_steps(3);
     // The response's Body tab: the request's is further left.
@@ -526,6 +531,11 @@ fn headers_show_as_a_table_with_a_copy_per_row_and_raw_on_request() {
         "one row, two columns"
     );
     // Too narrow for two columns, the value goes under its name, whole.
+    app.harness
+        .state_mut()
+        .state
+        .layout
+        .choose_orientation(imposter_ui::layout::Orientation::SideBySide);
     app.harness
         .set_size(egui::Vec2::from(imposter_ui::layout::MIN_WINDOW));
     app.harness.run_steps(3);

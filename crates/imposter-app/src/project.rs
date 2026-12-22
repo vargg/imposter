@@ -278,7 +278,7 @@ impl AgentProject {
         let after = request.clone();
         let mut files = self.folder.files;
         let _lock = workspace::lock_project(root)?;
-        if files != format::read_agent_dir(root)? {
+        if files != format::read_agent_dir_under_lock(root)? {
             return Err(ProjectError::Stale);
         }
         if before != after {

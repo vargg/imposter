@@ -17,8 +17,8 @@ Run it on macOS, Windows and Linux before each release, with the packaged build.
 - [ ] The window opens quickly at a sensible size; the empty state offers to create or import
       a collection.
 - [ ] At the minimum window size (720×480) every control is reachable in both layouts
-      (multipart editor included); the layout switch in the status bar changes side by side
-      and stacked, and resizing the window never changes it.
+      (multipart editor included); the layout switch changes side by side and stacked. Resize before choosing and then after
+      choosing to verify that only the initial layout adapts.
 - [ ] The header logo, the window icon and the Dock / taskbar icon are the same drawing.
 - [ ] Text is crisp on HiDPI and standard displays; the dark theme is readable.
 
@@ -50,8 +50,7 @@ Run it on macOS, Windows and Linux before each release, with the packaged build.
 - [ ] Settings: an edit shows "Unsaved application settings"; Save Settings saves; closing with
       unsaved settings asks first.
 - [ ] Cmd+Enter / Ctrl+Enter and Cmd+R / Ctrl+R send, Cmd+S / Ctrl+S saves the current screen,
-      Cmd+N / Ctrl+N opens New Request, Cmd+F / Ctrl+F opens Find in the viewer under the
-      pointer. None of them fire while a dialog is open.
+      Cmd+N / Ctrl+N opens New Request, Cmd+F / Ctrl+F opens Find in the focused pane or the pane under the pointer. None of them fire while a dialog is open.
 - [ ] The Send and Save hover texts show their shortcuts in the platform's notation.
 
 **Closing**

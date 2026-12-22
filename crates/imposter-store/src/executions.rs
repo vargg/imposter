@@ -47,7 +47,18 @@ pub fn record(
     max_entries: u64,
     max_bytes: u64,
 ) -> Result<ExecutionId, StoreError> {
-    let payload = serde_json::to_string(record)?;
+    record_with_secrets(db, record.clone(), &[], max_entries, max_bytes)
+}
+
+pub fn record_with_secrets(
+    db: &Connection,
+    mut record: ExecutionRecord,
+    secrets: &[String],
+    max_entries: u64,
+    max_bytes: u64,
+) -> Result<ExecutionId, StoreError> {
+    imposter_core::redact::history(&mut record, secrets);
+    let payload = serde_json::to_string(&record)?;
     let size = payload.len() as u64;
     if size > max_bytes {
         return Err(StoreError::HistoryBudget);
@@ -55,8 +66,8 @@ pub fn record(
     db.execute(
         "INSERT INTO executions
            (request_id, timestamp, name, method, url, status, outcome, elapsed, environment,
-            truncated, payload, payload_size, via)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            truncated, payload, payload_size, via, credentials_sanitized)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 1)",
         params![
             record.request_id.map(|id| id.0),
             record.timestamp.0,
@@ -107,7 +118,7 @@ pub fn enforce_retention(
 }
 
 /// Newest first, optionally for one request.
-const SUMMARY_COLUMNS: &str = "id, request_id, timestamp, name, method, url, status, outcome, elapsed, environment, truncated, via";
+const SUMMARY_COLUMNS: &str = "id, request_id, timestamp, name, method, url, status, outcome, elapsed, environment, truncated, via, credentials_sanitized";
 
 fn via_text(via: Via) -> &'static str {
     match via {
@@ -117,13 +128,23 @@ fn via_text(via: Via) -> &'static str {
 }
 
 fn summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<ExecutionSummary> {
+    let mut url: String = row.get(5)?;
+    if !row.get::<_, bool>(12)? {
+        let parts = imposter_core::url::split(&url);
+        let host = parts.netloc.rsplit('@').next().unwrap_or_default();
+        url = if parts.scheme.is_empty() || host.is_empty() {
+            String::new()
+        } else {
+            format!("{}://{host}", parts.scheme)
+        };
+    }
     Ok(ExecutionSummary {
         id: ExecutionId(row.get(0)?),
         request_id: row.get::<_, Option<i64>>(1)?.map(RequestId),
         timestamp: Timestamp(row.get(2)?),
         name: row.get(3)?,
         method: row.get(4)?,
-        url: row.get(5)?,
+        url,
         status: row.get(6)?,
         outcome: outcome_from(&row.get::<_, String>(7)?),
         elapsed: row.get(8)?,
@@ -191,16 +212,21 @@ pub fn search(
 }
 
 pub fn execution(db: &Connection, id: ExecutionId) -> Result<Option<ExecutionRecord>, StoreError> {
-    let payload: Option<String> = db
+    let payload: Option<(String, bool)> = db
         .query_row(
-            "SELECT payload FROM executions WHERE id = ?1",
+            "SELECT payload, credentials_sanitized FROM executions WHERE id = ?1",
             [id.0],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
-    Ok(payload
-        .map(|text| serde_json::from_str(&text))
-        .transpose()?)
+    let Some((text, sanitized)) = payload else {
+        return Ok(None);
+    };
+    let mut record = serde_json::from_str(&text)?;
+    if !sanitized {
+        imposter_core::redact::history(&mut record, &[]);
+    }
+    Ok(Some(record))
 }
 
 /// How much history holds, measured as retention counts it: executions and payload bytes.

@@ -496,3 +496,27 @@ async fn a_collection_script_runs_for_every_request_of_a_load_run() {
     assert_eq!(signed.len(), 6);
     assert_eq!(report.summary.checks.passed, 6);
 }
+
+#[tokio::test]
+async fn a_run_of_http_errors_is_entirely_unsuccessful_even_without_checks() {
+    let (_dir, store) = open();
+    let server = LoadServer::start(|_, _| LoadReply {
+        status: 503,
+        ..LoadReply::ok(b"unavailable")
+    })
+    .await;
+    let request = saved(&store, get(&server.url)).await;
+    let report = go(&store, request, plan(4, 2, true)).await;
+    assert_eq!(
+        (
+            report.summary.completed,
+            report.summary.errors,
+            report.summary.http_errors
+        ),
+        (4, 4, 4)
+    );
+    assert_eq!(
+        (report.summary.incomplete, report.summary.assertion_failures),
+        (0, 0)
+    );
+}

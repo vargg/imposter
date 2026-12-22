@@ -255,9 +255,7 @@ impl Projection {
 
 pub(crate) fn show(ui: &mut Ui, text: &mut String, state: &mut State, vars: &mut VarUi) -> bool {
     let id = ui.make_persistent_id("json request body");
-    if (ui.memory(|m| m.has_focus(id)) || ui.rect_contains_pointer(ui.available_rect_before_wrap()))
-        && ui.input_mut(|i| i.consume_shortcut(&crate::shortcuts::FIND))
-    {
+    if crate::shortcuts::find_in(ui, "JSON body", ui.available_rect_before_wrap()) {
         state.find.open_find();
     }
     state.find.show_find(ui, text, "Find in request body");

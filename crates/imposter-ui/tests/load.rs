@@ -181,7 +181,15 @@ fn load_tables_line_up_and_summary_tiles_share_a_width_at_both_sizes() {
             .app
             .harness
             .get_by_role_and_label(egui::Role::Group, "Summary metrics");
-        let widths = ["Requests/s", "Throughput", "Errors", "p50", "p95", "p99"].map(|caption| {
+        let widths = [
+            "Requests/s",
+            "Throughput",
+            "Unsuccessful",
+            "p50",
+            "p95",
+            "p99",
+        ]
+        .map(|caption| {
             let center = tiles.get_by_label(caption).rect().center();
             f.app
                 .harness
@@ -225,7 +233,14 @@ fn the_load_rail_item_takes_the_open_request_and_a_run_shows_its_summary() {
     let rate = imposter_ui::load_screen::rate_text(load.runs[0].report.summary.per_second);
     f.app.harness.get_by_label(rate.trim_end_matches(" req/s"));
     f.app.harness.get_by_label("0%");
-    for label in ["Requests/s", "Throughput", "Errors", "p50", "p95", "p99"] {
+    for label in [
+        "Requests/s",
+        "Throughput",
+        "Unsuccessful",
+        "p50",
+        "p95",
+        "p99",
+    ] {
         assert!(
             f.app.harness.query_all_by_label(label).next().is_some(),
             "{label}"

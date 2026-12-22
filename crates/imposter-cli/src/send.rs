@@ -53,6 +53,7 @@ pub struct SendArgs {
     pub request: String,
     pub environment: Option<String>,
     pub inputs: Vec<InputArg>,
+    pub overrides: crate::Overrides,
     pub out: Option<PathBuf>,
     /// Bytes of each body shown in the result.
     pub max_body: usize,
@@ -68,6 +69,7 @@ impl Default for SendArgs {
             request: String::new(),
             environment: None,
             inputs: Vec::new(),
+            overrides: crate::Overrides::default(),
             out: None,
             max_body: DEFAULT_MAX_BODY,
         }
@@ -362,6 +364,7 @@ async fn run_document(
     let mut selected = document::select(document, path, args.environment.as_deref(), &values)
         .map_err(|e| e.to_string())?;
     selected.inputs.base_dir = base.map(Path::to_path_buf);
+    args.overrides.apply(&mut selected.request.template).await?;
     let capture_bytes = selected.inputs.settings.download_limit.saturating_mul(1024);
     let ran = executor::run(&selected.inputs, selected.request, cancel)
         .await
@@ -389,7 +392,7 @@ async fn run_profile(
     .map_err(|e| e.to_string())?;
     let handle = store.handle();
     let outcome = async {
-        let selected = profile::select(
+        let mut selected = profile::select(
             &handle,
             path,
             args.environment.as_deref(),
@@ -398,6 +401,7 @@ async fn run_profile(
         )
         .await
         .map_err(|e| e.to_string())?;
+        args.overrides.apply(&mut selected.request.template).await?;
         let capture_bytes = selected.inputs.settings.download_limit.saturating_mul(1024);
         let mut ran = executor::run(&selected.inputs, selected.request, cancel)
             .await

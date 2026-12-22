@@ -392,3 +392,72 @@ fn ui_state_stores_json_by_key() {
         None
     );
 }
+
+#[test]
+fn old_history_is_masked_on_read_and_new_history_is_masked_at_rest() {
+    use imposter_core::model::{ParamItem, RequestAuth};
+
+    let (_dir, store) = store();
+    store
+        .call_blocking(|db| {
+            let mut original = record(None, 0, 100);
+            original.template.template.auth = RequestAuth::bearer("{{access}}");
+            original.resolved.template.auth = RequestAuth::bearer("example-token");
+            original.resolved.template.url =
+                "https://user:password@example.com/example-token?token=example-token".into();
+            original
+                .resolved
+                .collection_variables_snapshot
+                .insert("access".into(), "example-token".into());
+            original
+                .resolved
+                .template
+                .headers
+                .push(ParamItem::new("X-Sample", "example-token"));
+            original
+                .response
+                .headers
+                .push(("Set-Cookie".into(), "session=fixture-cookie; Path=/".into()));
+            original.response.body = b"example-token fixture-cookie".to_vec();
+            let legacy_json = serde_json::to_string(&original)?;
+            let legacy = record_execution(db, &original)?;
+            db.execute(
+                "UPDATE executions SET url=?1, payload=?2, credentials_sanitized=0 WHERE id=?3",
+                rusqlite::params![original.resolved.template.url, legacy_json, legacy.0],
+            )?;
+            let new = record_execution(db, &original)?;
+            let rows = page(db, None, 0, 10)?;
+            assert_eq!(rows[1].url, "https://example.com");
+            for id in [legacy, new] {
+                let shown = execution(db, id)?.unwrap();
+                assert_eq!(
+                    shown.template.template.auth,
+                    RequestAuth::bearer("{{access}}")
+                );
+                assert_eq!(
+                    shown.resolved.template.auth,
+                    RequestAuth::bearer("«redacted»")
+                );
+                assert_eq!(shown.response.body, "«redacted» «redacted»".as_bytes());
+                let shown = serde_json::to_string(&shown)?;
+                assert!(!shown.contains("example-token"));
+                assert!(!shown.contains("fixture-cookie"));
+                assert!(!shown.contains("user:password"));
+            }
+            for (id, is_legacy) in [(legacy, true), (new, false)] {
+                let raw: String = db.query_row(
+                    "SELECT payload FROM executions WHERE id=?1",
+                    [id.0],
+                    |row| row.get(0),
+                )?;
+                if is_legacy {
+                    assert_eq!(raw, legacy_json);
+                } else {
+                    assert!(!raw.contains("example-token"));
+                    assert!(!raw.contains("fixture-cookie"));
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+}

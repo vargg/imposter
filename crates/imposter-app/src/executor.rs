@@ -694,7 +694,7 @@ pub async fn record(store: &StoreHandle, ran: Ran) -> Executed {
 
 async fn record_boxed(store: &StoreHandle, ran: Ran) -> Executed {
     let Ran {
-        mut record,
+        record,
         writes,
         secrets,
         token: _,
@@ -702,17 +702,13 @@ async fn record_boxed(store: &StoreHandle, ran: Ran) -> Executed {
     // What is shown now keeps its values; what is stored keeps no secret.
     let mut response = record.response.clone();
     let sent = Box::new(record.resolved.clone());
-    let redactor = history_redactor(&secrets);
-    if !redactor.is_empty() || record.response.captures.iter().any(|c| c.secret) {
-        redactor.record(&mut record);
-    }
     let attach_cookies = record.settings.attach_cookies;
     let (entries, bytes) = (
         record.settings.history_max_entries,
         record.settings.history_max_bytes,
     );
     let id = match store
-        .call(move |db| executions::record(db, &record, entries, bytes))
+        .call(move |db| executions::record_with_secrets(db, record, &secrets, entries, bytes))
         .await
     {
         Ok(id) => Some(id),
@@ -729,19 +725,6 @@ async fn record_boxed(store: &StoreHandle, ran: Ran) -> Executed {
         sent,
         attach_cookies,
     }
-}
-
-/// What History removes: each secret long enough to find safely (`redact::MIN_SECRET`); a
-/// secret capture's own value goes whole whatever its length.
-fn history_redactor(secrets: &[String]) -> imposter_core::redact::Redactor {
-    let mut redactor = imposter_core::redact::Redactor::default();
-    for secret in secrets
-        .iter()
-        .filter(|s| s.chars().count() >= imposter_core::redact::MIN_SECRET)
-    {
-        redactor.secret(secret);
-    }
-    redactor
 }
 
 /// Run `request` with `inputs`: before-sending scripts, prepare, send, checks, captures and
@@ -796,6 +779,11 @@ async fn run_boxed(
         .await
         .map_err(|error| ExecuteError::Script(report_secrets.text(&error)))?;
     resolved.template = before.template;
+    if imposter_core::redact::needs_credentials(&resolved.template) {
+        return Err(ExecuteError::Invalid(
+            "Replace the redacted credentials before sending".to_owned(),
+        ));
+    }
     if let Some(base) = &inputs.base_dir {
         root_template(&mut resolved.template, base);
     }
@@ -813,6 +801,12 @@ async fn run_boxed(
             variables: values.clone(),
             base_dir: inputs.base_dir.clone(),
         }));
+    }
+    if matches!(
+        resolved.template.auth.active(),
+        Ok(Some(imposter_core::model::Auth::OAuth2(_)))
+    ) {
+        preview_template(&resolved.template, &settings)?;
     }
     let mut secrets: Vec<String> = Vec::new();
     let token = oauth_token(

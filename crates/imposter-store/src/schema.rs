@@ -8,7 +8,7 @@ use rusqlite::Connection;
 use crate::StoreError;
 
 /// Every migration in order; the database's `user_version` counts how many have run.
-pub const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11];
+pub const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12];
 
 const V1: &str = r"
 CREATE TABLE collections (
@@ -185,6 +185,11 @@ CREATE UNIQUE INDEX oauth_tokens_by_key ON oauth_tokens (folder, coalesce(enviro
 /// Keep the latest automatic value apart from the variable's ordinary values.
 const V11: &str = r"
 ALTER TABLE local_scopes ADD COLUMN latest_captures TEXT NOT NULL DEFAULT '{}';
+";
+
+/// Older rows need a conservative summary and redaction when their stored payload opens.
+const V12: &str = r"
+ALTER TABLE executions ADD COLUMN credentials_sanitized INTEGER NOT NULL DEFAULT 0;
 ";
 
 /// How long a write waits for another process (the app, or the command line beside it)

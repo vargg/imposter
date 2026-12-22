@@ -49,6 +49,14 @@ Part of the [Imposter agent manual](../../AGENTS.md). Decisions governing SQLite
     `~/.imposter/collections` read as hidden on Windows. Pinned by
     `imposter-app/tests/watch.rs`, which probes until the watch reports instead of
     sleeping.
+  - **Batch writes are reversible through SQLite commit.** Cooperative readers share the
+    project lock. Writers validate touched paths, stage replacements, and keep original
+    bytes and a manifest in `.imposter-recovery/` while publishing. On failure they undo
+    published operations in reverse and keep any competing edit detected during rollback.
+    Existing recovery files block readers and writers so an incomplete folder cannot become
+    the next snapshot. Old schema migrations use the same file transaction. Why: one failed
+    removal used to leave the source and destination with the same ID. Enforced by
+    `imposter-store/tests/files.rs` using disk permissions and a deferred SQLite constraint.
   - **Live reload in the app:** the app watches its collections folder (replaced with
     the folder) and checks it again when the window regains focus, since a watcher can
     miss events; each signal is `Message::FolderChanged`, then a reload task.
@@ -187,14 +195,15 @@ Part of the [Imposter agent manual](../../AGENTS.md). Decisions governing SQLite
     secret capture goes; a later script in the chain sees it at once. Kept apart from
     `vars` so a set token never becomes a variable. A secret written into a script's
     source is code, stored with the request as written.
-  - **History keeps no secret value.** `executor::record` removes every value given for
-    a `secret:` name (stored, given to the run or captured by it, at least
-    `redact::MIN_SECRET` long) from the stored copy: the request as sent, checks,
-    captures, the response and the URL column (`Redactor::record`, which changes nothing
-    else, so a `user:password@` the user typed stays theirs to see). A secret capture's
-    own value is removed whatever its length. The live response pane keeps the values:
-    it is on screen only. Why: History is kept for weeks and searched; the request as
-    sent there shows `«redacted»` instead.
+  - **History masks structurally identified credentials before writing.** This includes
+    auth configurations, credential headers, cookies, TLS key passwords, URL user info, and
+    explicit secret inputs. It also removes recognized echoes in text. Very short values are
+    masked in known fields without replacing unrelated short text. Template references stay
+    usable when restoring a request. The live response can still be inspected as received.
+    Older rows stay on disk, show only the URL origin in lists, and use the same sanitizer on
+    read. History offers a redacted cURL copy, and restored credentials must be filled before
+    sending. Why: a token supplied as an ordinary variable used to persist in History.
+    Enforced by `imposter-store/tests/history.rs` and `imposter-app/tests/secrets.rs`.
   - **The command line:** `--secret VAR=PROCESS_VAR` fills `{{secret:VAR}}` as well as
     `{{VAR}}`, so commands written before secrets keep working. `--var` never fills one
     (user's choice: "variables only, never secrets"): a literal stays in the shell

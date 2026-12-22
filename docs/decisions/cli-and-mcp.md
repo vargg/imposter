@@ -25,12 +25,12 @@ Part of the [Imposter agent manual](../../AGENTS.md). Decisions governing the CL
     other background work do not skew the timings (JMeter's advice not to load-test from
     its GUI). Progress is two counters the UI reads each frame.
   - **Measures** (`Summary`, after JMeter's Aggregate Report and `ab`): requests and body
-    bytes per second; errors are transport errors plus responses failing a check, as
-    JMeter counts a failed assertion; min, mean, p50, p90, p95, p99 and max (nearest
-    rank) of the whole exchange and of the time to the response's head (JMeter's
-    "latency"); `ab`'s "served within" table; counts by status and error kind; a 1-2-5
-    millisecond histogram. Latency counts responses only: a refused connection is an
-    error, not a fast request.
+    bytes per second, time to the head and the whole exchange, percentiles, status counts,
+    error kinds, the "served within" table, and a latency histogram. An unsuccessful request
+    is an HTTP 4xx/5xx, an incomplete request, or a failed assertion or script. The summary
+    counts each request once, displays overlapping categories separately, and reports unchecked
+    checks alongside the verdicts. This keeps an all-503 run from showing a healthy error rate.
+    Enforced by `imposter-core` Load tests and the loopback cases in `imposter-app/tests/load.rs`.
   - **Scripts** run for every request: the before-sending one on each request's resolved
     values (so per-request signatures work), the after-response one on each response,
     its tests counted with the checks and an error as one failure. Each is compiled once
@@ -141,6 +141,17 @@ Part of the [Imposter agent manual](../../AGENTS.md). Decisions governing the CL
   History, production and a missing profile refused) and `imposter/tests/cli.rs` (the
   process: no profile created for a file run, no secret on stdout or stderr even at trace
   level, the interrupt).
+
+- **One-off request overrides belong to `send`.** Apply them to the selected request copy
+  before variable resolution and before-sending scripts so signing and checks run through
+  the same engine. A replacement URL supplies its own query. Row flags replace all matching
+  saved values, with case-insensitive header names and case-sensitive query names. Removal and
+  clear flags apply before additions. Body changes clear stale media and framing headers before
+  explicit header overrides. File flags use the caller's working directory. Profile, project,
+  and native-file sends share this path, and the result keeps the revision of the saved
+  definition alongside the effective request. `run` keeps its variable inputs. Why: a one-off
+  request should not need a committed edit or a separate collection. Enforced by
+  `imposter-cli/tests/send.rs`.
 
 - **Literal per-run inputs: `--var NAME=VALUE`, variables only, never secrets** (user's
   choice). An agent driving the command line must give values that change every run

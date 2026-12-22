@@ -7,8 +7,7 @@ sent. It runs as one native binary per OS, with no account, no cloud and no tele
 ![Requests: collection tree, request editor and response viewer](docs/images/requests.png)
 
 I’mposter is written in Rust with [egui](https://github.com/emilk/egui). Collections export
-as `.imposter.json` (native version 4 when a capture stores a secret, 3 when scripts are
-present, otherwise version 2).
+as `.imposter.json`, using the lowest native format version that represents the collection.
 
 On one M3 Pro Mac, the packaged 0.6.0 smoke workflow measured **218.6 ms median
 launch-to-request** and **106.1 MiB median peak resident memory** across ten runs after
@@ -208,7 +207,7 @@ figures. See the [machine, method and all samples](docs/validation.md#packaged-0
   or the command palette), as `ab` does. The toolbar button shows the selected method and
   request. Set total requests, concurrency, optional time limit and ramp-up, and keep-alive
   in the configuration pane. Every request gets fresh generated values.
-- The summary: requests and bytes per second, the share of errors (failed checks count),
+- The summary: requests and bytes per second, the share of unsuccessful requests (HTTP 4xx/5xx, incomplete requests, or failed assertions),
   min, mean and percentiles of the whole exchange and of the time to the first byte, a
   "served within" table, counts by status and error, and a latency histogram. The last ten
   runs of the session stay a menu away.
@@ -229,7 +228,9 @@ figures. See the [machine, method and all samples](docs/validation.md#packaged-0
   Plain words match the request name and URL.
 - Use **Current request only** beside the filter to narrow the list. Select an execution to
   inspect its response and the request as sent from one tab row. The detail header has
-  **Restore as draft** and the **Copy as curl** icon.
+  **Restore as draft** and the **Copy redacted cURL** icon. Known credentials are masked in
+  recorded requests and responses. Older records are sanitized when opened and show only the
+  URL origin in the list.
 - The footer shows the retained execution count and size. Hover over it for the current page
   range and retention limits.
 
@@ -420,7 +421,7 @@ Cmd on macOS, Ctrl elsewhere. Shortcuts do nothing while a dialog is open.
 | Cmd/Ctrl+B | Show or hide the collections sidebar |
 | Cmd/Ctrl+, | Open Settings |
 | Cmd/Ctrl+Shift+/ | Show keyboard shortcuts |
-| Cmd/Ctrl+F | Find in the viewer under the pointer |
+| Cmd/Ctrl+F | Find in the focused pane or the pane under the pointer |
 | Alt+Enter | Inspect the variable at the cursor |
 | Esc | Close the inspector, find bar or suggestions |
 
@@ -461,12 +462,9 @@ on Settings → Command line → **Allow production environments** in the app. T
 in History, marked **CLI** (find them with `via:cli`); values its captures and scripts set
 stay in the run and change none of your variables. It works while the app is open.
 
-A run sends the request exactly as saved; there is no flag for a one-off header or query
-parameter. Values that change from run to run belong in `{{variables}}` in the request,
-filled per run. `--var` takes the value itself — a leading `@` reads it from a file, so a
-generated body can be a file — and the value stays in the shell history and the result, so
-never use it for a secret. Secrets, and values you keep off the command line, go through
-`--input` or `--secret`, which name a process variable:
+Use `--var` to fill a `{{variable}}` for one invocation. A leading `@` reads the value
+from a file. Use `--input` or `--secret` to supply a value from a named process
+variable. `--secret` also fills `{{secret:name}}` and redacts the value in the result.
 
 ```sh
 ORDER_ID=7654 imposter send "Shop API / Orders / Get order" --input order_id=ORDER_ID
@@ -494,6 +492,37 @@ the folder's files.
 | `--out FILE` | Also write the result to FILE; History opens it (⋯ → Open result file…). |
 | `--max-body BYTES` | Show at most BYTES of each body in the result (default 65536; 0 shows none). |
 
+For a one-off request edit, `send` patches a copy before it resolves variables or runs
+before-sending scripts. For example, this sends a new JSON body and query parameter while the
+saved request stays intact:
+
+```sh
+imposter send "Shop API / Orders / Create order" --env Dev \
+  --query preview=true --header 'X-Source=terminal' --body-type json --body @order.json
+```
+
+| Send override | Meaning |
+|---|---|
+| `--method METHOD` | Replace the saved method for this send. |
+| `--url URL` | Replace the saved URL and its query for this send. |
+| `--query NAME=VALUE` | Replace a query parameter. Repeat for multiple values of the same name. |
+| `--header NAME=VALUE` | Replace a header, ignoring case. Repeat for multiple values of the same name. |
+| `--remove-query NAME` | Remove all saved query values of this name. |
+| `--remove-header NAME` | Remove all saved header values of this name, ignoring case. |
+| `--clear-query` | Clear the query before applying new parameters. |
+| `--clear-headers` | Clear saved header rows before applying new headers. |
+| `--body TEXT` | Replace the body with UTF-8 text. Use @PATH to read a file, or @@ for a literal @. |
+| `--body-type json\|text` | Set the type of --body (default text). |
+| `--body-file PATH` | Stream a file as the body. Set Content-Type with --header. |
+| `--no-body` | Remove the saved body. |
+| `--no-auth` | Disable the saved Auth configuration for this send. |
+| `--no-cookies` | Disable saved cookie rows and the cookie jar for this send. |
+
+A replacement body clears saved Content-Type, Content-Length and Transfer-Encoding headers
+before applying new headers. Files named by flags are relative to the working directory.
+To replace generated authorization, pass `--no-auth --header 'Authorization=Bearer {{secret:token}}'`
+and `--secret token=API_TOKEN`. URL, body and row overrides use the usual request template syntax.
+
 `imposter run` runs every request of a collection, a folder or one request as one run, in
 the order the sidebar shows them. Values a request captures or its scripts set reach the
 requests after it, so a login's token is used by the rest; none of your variables change.
@@ -506,7 +535,7 @@ give it a check if its status matters.
 imposter run "Shop API / Orders" --env Dev --secret token=API_TOKEN --junit report.xml
 ```
 
-It takes the options of `send` and these:
+It takes the shared options and these:
 
 | Run option | Meaning |
 |---|---|
@@ -540,8 +569,8 @@ tokens, the client key password), are replaced
 by `«redacted»` everywhere
 in the result and on stderr, as are `user:password@` in URLs and the values of
 `Authorization`, `Cookie` and `Set-Cookie` headers. This removes known values only: a server
-can return other sensitive data, which a result shows like any body. Copy as curl in the app
-still includes credentials, as it always did.
+can return other sensitive data, which a result shows like any body. Copy as curl from the
+live request includes credentials. History offers a redacted cURL copy.
 
 For a coding agent, `imposter skill` prints instructions on running requests, passing
 secrets and reading results. Put them wherever your agent reads instructions; I’mposter
@@ -581,6 +610,11 @@ testing):
 ```sh
 IMPOSTER_DATA_DIR=/tmp/imposter-scratch imposter
 ```
+
+An interrupted collection save can leave `.imposter-recovery/` in its collections folder.
+Its manifest lists the affected paths and their original backups. Close Imposter and its
+CLI or MCP processes before comparing the files and restoring a consistent collection.
+Keep the recovery directory outside the collections folder once the files are verified.
 
 Before a new version changes the database format, the old database is copied to
 `imposter.db.bak-<version>` next to it. A database written by a newer version is refused

@@ -960,11 +960,18 @@ fn read_level(
 /// Every `.yaml` file under `root` by its `/`-separated path, skipping hidden entries
 /// (`.git`). A missing folder reads as empty.
 pub fn read_dir(root: &std::path::Path) -> std::io::Result<BTreeMap<String, Vec<u8>>> {
-    read_directory(root, false)
+    super::batch::read(root, || read_directory(root, false))
 }
 
 /// Read definitions for an agent session, where a YAML link could disclose an unrelated file.
 pub fn read_agent_dir(root: &std::path::Path) -> std::io::Result<BTreeMap<String, Vec<u8>>> {
+    super::batch::read(root, || read_agent_dir_under_lock(root))
+}
+
+/// Read agent definitions while the caller holds the exclusive project lock.
+pub fn read_agent_dir_under_lock(
+    root: &std::path::Path,
+) -> std::io::Result<BTreeMap<String, Vec<u8>>> {
     read_directory(root, true)
 }
 
